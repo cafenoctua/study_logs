@@ -14,6 +14,8 @@ GA4 のプロファイリングと、ダミーデータ・正解テーブルを�
 | `30_oms.sql` | OMS（受注・明細・返品） | D2 notes#117 |
 | `40_crm.sql` | CRM（会員・端末）。truth にだけ作る | D4 notes#119 |
 | `45_check_sources.sql` | 一意性・罠の割合・再現性の検査（読むだけ） | D2〜D4 |
+| `50_truth.sql` | 8問の正解テーブル `truth.truth_k1`〜`truth_r2` | D5 notes#120 |
+| `naive_check.sql` | 罠を踏む素朴な SQL と正解の差（読むだけ。フェーズ B の投入後に流す） | D5 notes#120 |
 | `90_load_crm_phase_b.sql` | フェーズ B で CRM を src に投入する | D4 notes#119 |
 
 ## 実行のしかた
@@ -34,6 +36,9 @@ python3 run.py --project <PROJECT_ID>
 
 # フェーズ B: CRM を src に投入する
 python3 run.py --project <PROJECT_ID> 90_load_crm_phase_b.sql
+
+# 素朴な SQL と正解の差を見る（G1・R1・R2 は CRM の投入後でないと失敗する）
+python3 run.py --project <PROJECT_ID> naive_check.sql
 ```
 
 - `uv run run.py ...` でも動く（標準ライブラリだけ）
@@ -70,6 +75,8 @@ dbt が読むのは `src` だけ（Terraform で dbt の SA に `src` の閲覧�
 | `truth.gen_pim_history` | 正しい版と誤りの版（`is_true_version` / `is_erroneous` / `is_correction`） |
 | `truth.gen_oms_orders` / `_order_lines` / `_returns` | 罠のフラグつきの注文（GA4 にだけあるテスト注文も `in_oms = FALSE` で含む） |
 | `truth.gen_crm_members` / `_member_devices` | 人物 ID（`person_id`）と罠のフラグつきの CRM |
+| `truth.gen_valid_lines` ほか | 正解を作るための共通の中間テーブル（有効な明細・端末 → 人物・セッション・商品閲覧） |
+| `truth.truth_k1`〜`truth_r2` | 8問の正解 |
 
 ### 作り方の決めごと
 
@@ -96,6 +103,25 @@ dbt が読むのは `src` だけ（Terraform で dbt の SA に `src` の閲覧�
 | PIM | あとから届く訂正 2% | 商品ごとに抽選。履歴の1行が誤り（価格10倍か別カテゴリ）で届き、7〜60日後に訂正の行が届く |
 
 割合は `45_check_sources.sql` の2つ目の結果で確かめる。
+
+## 8問の正解の定義
+
+共通: 売上 = OMS の明細金額の合計（税・送料を含まない、cancelled を除く、返品は差し引かない）。日付は `order_date`（LA）。
+人物 = CRM の名寄せ後（同じ人物の2会員 ID は1人、紐づけは `linked_at` によらず過去にさかのぼって効かせる）。
+
+| テーブル | 問い | 定義 | 主な列 |
+|---|---|---|---|
+| `truth_k1` | 2020-12 のカテゴリ別日次売上 | 現在のカテゴリ | `order_date`, `category`, `sales_amount` |
+| `truth_k2` | カテゴリ別の閲覧 → 購入 CVR | 期間全体・端末単位。閲覧した端末のうち、同じカテゴリを OMS で買った端末の割合。現在のカテゴリ | `category`, `viewers`, `purchasers`, `cvr` |
+| `truth_g1` | 会員ランク別の純売上 | 売上 - 返金。会員でない端末の注文は `non_member` | `member_rank`, `gross_sales`, `refund_amount`, `net_sales` |
+| `truth_g2` | 1注文あたりの平均点数と平均注文額 | 数量の合計 / 注文数、売上 / 注文数（期間全体） | `avg_items_per_order`, `avg_order_value` |
+| `truth_t1` | 2021-01 の売上（購入した時点のカテゴリ） | 注文時点の PIM の正しい版のカテゴリ | `category`, `sales_amount` |
+| `truth_t2` | 価格改定の前後の販売数量 | 改定がある商品ごと。前 = 11/1〜改定前日、後 = 改定日〜1/31。1日あたりも出す | `product_id`, `price_before`, `price_after`, `quantity_before`, `quantity_after` ほか |
+| `truth_r1` | 最初の購入までの平均セッション数 | 有効な注文がある人物ごとに、全端末の、最初の注文時刻以前に始まったセッション数 | `persons`, `avg_sessions_to_first_purchase` |
+| `truth_r2` | 商品 X を買った人が次に買った商品トップ5 | X = 「最初に X を買った注文の次の注文」に X 以外がある人物が最も多い商品。次の注文の商品を人物数で順位づけ | `anchor_product_id`, `rank_no`, `product_id`, `persons` |
+
+`naive_check.sql` は、罠を踏む素朴な SQL（src と GA4 だけを読む）と正解を並べて出す。
+差が、仕込んだ罠（テスト注文・計測漏れ・fan-out・税と送料・現在のカテゴリ・訂正の重複・端末単位・`linked_at` での絞り込み）で説明できることを確かめる。
 
 ## D1 の結果（未実行）
 
