@@ -1,0 +1,21 @@
+# Terraform（state はローカルだけに置く）
+terraform/.terraform/
+terraform/.terraform.lock.hcl.bak
+terraform/terraform.tfstate
+terraform/terraform.tfstate.*
+terraform/*.tfvars
+!terraform/*.tfvars.example
+terraform/crash.log
+
+# dbt
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+
+# 評価結果の書き出し（記事用に残すものは明示的に add する）
+eval/out/
+
+# Python
+.venv/
+__pycache__/
