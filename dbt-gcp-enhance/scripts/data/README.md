@@ -55,6 +55,7 @@ python3 run.py --project <PROJECT_ID> naive_check.sql
   - データセットがまだなくても、公開データだけで SQL を検証できる。課金はされない
   - `python3 run.py --check --billing-project <dry run を投げるプロジェクト>`
   - テーブルを作る文は `CREATE OR REPLACE TABLE \`${PROJECT_ID}.<dataset>.<table>\` AS` の形で書く（この形を見て展開する）
+  - 依存が深い文は、展開すると「query is too complex」で通らないことがある（`naive_check.sql` の R2 がそう）。実際の実行では作ったテーブルを読むので問題ない
 - `--print-sql`: `bq` に渡す SQL を表示する
 
 ## 作るテーブル
