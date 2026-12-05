@@ -14,6 +14,7 @@ Terraform で作る検証用の Google Cloud リソース。実装は notes#112�
 | `bigquery.tf` | データセット8つ（ロケーション `US`、`delete_contents_on_destroy = true`） |
 | `iam.tf` | `sa-dbt`・`sa-eval`、IAM、自分のアカウントへの `serviceAccountTokenCreator` |
 | `budget.tf` | 予算アラート（50% / 90% / 100%） |
+| `reservation.tf` | Enterprise の autoscale 予約と割り当て（`enable_enterprise_reservation` が `true` のときだけ） |
 
 ## 権限の設計
 
@@ -113,7 +114,33 @@ gcloud config unset auth/impersonate_service_account
 
 - `bq mk` が成功してしまったら、権限の設計がおかしい。`bq rm -d "$PROJECT_ID:not_in_terraform"` で消してから IAM を見直す
 
+## Enterprise 予約（GQL を使う期間だけ）
+
+GQL を使うには Enterprise 以上の予約が要る（オンデマンドではエラーになる）。Measures（`GRAPH_EXPAND`）はオンデマンドでも使える。
+課金が一番大きいので、計測する期間だけ ON にする。
+
+- 予約: `edition = "ENTERPRISE"`、`slot_capacity = 0`（ベースラインなし）、autoscale の上限は `reservation_max_slots`（既定 50）
+- 割り当て: プロジェクト全体の `QUERY` ジョブ。ON の間は、このプロジェクトのクエリはすべて予約で動く（オンデマンドの課金にはならない）
+
+ON にする:
+
+1. `terraform.tfvars` で `enable_enterprise_reservation = true` にする
+2. `terraform plan` で、予約と割り当ての2つだけが増えることを確認する
+3. `terraform apply`
+4. 確認: `bq ls --reservation --project_id=<PROJECT_ID> --location=US` に `enterprise-gql` が出ること。GQL のクエリが通ること
+
 ## クリーンアップ
+
+### A. GQL の計測が終わったら、すぐに予約を止める（課金が一番大きいところ）
+
+1. `terraform.tfvars` で `enable_enterprise_reservation = false` にする
+2. `terraform plan` を実行し、予約と割り当ての2つだけが消えることを確認する
+   - `google_bigquery_reservation.enterprise[0]` と `google_bigquery_reservation_assignment.enterprise[0]` の destroy だけで、ほかに変更がないこと
+3. `terraform apply`
+4. 確認
+   - `bq ls --reservation --project_id=<PROJECT_ID> --location=US` で、予約が残っていないこと
+   - `bq ls --reservation_assignment --project_id=<PROJECT_ID> --location=US` で、割り当てが残っていないこと
+- 記事を書きながら GQL を再実行したくなったら、`true` に戻して apply し、終わったらまた止める
 
 ### B. 検証がすべて終わったら、全部消す
 
