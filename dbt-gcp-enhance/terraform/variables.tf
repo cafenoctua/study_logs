@@ -66,3 +66,20 @@ variable "labels" {
     purpose = "dbt-gcp-enhance"
   }
 }
+
+variable "enable_enterprise_reservation" {
+  description = "Enterprise の autoscale 予約を作るか。GQL を計測する期間だけ true にする"
+  type        = bool
+  default     = false
+}
+
+variable "reservation_max_slots" {
+  description = "Enterprise 予約の autoscale の上限スロット数（50 の倍数）"
+  type        = number
+  default     = 50
+
+  validation {
+    condition     = var.reservation_max_slots > 0 && var.reservation_max_slots % 50 == 0
+    error_message = "reservation_max_slots は 50 の倍数で指定してください。"
+  }
+}

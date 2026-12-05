@@ -11,3 +11,7 @@ budget_currency = "JPY"
 # 組織・フォルダの下に置く場合だけ、どちらか一方を指定する
 # org_id    = "123456789012"
 # folder_id = "123456789012"
+
+# Enterprise 予約（GQL 用）。計測する期間だけ true にし、終わったら false で apply する
+enable_enterprise_reservation = false
+reservation_max_slots         = 50

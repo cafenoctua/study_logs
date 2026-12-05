@@ -22,3 +22,8 @@ output "sa_eval_email" {
   description = "採点用 SA のメールアドレス"
   value       = google_service_account.this["eval"].email
 }
+
+output "reservation_id" {
+  description = "Enterprise 予約の ID（enable_enterprise_reservation = false のときは null）"
+  value       = one(google_bigquery_reservation.enterprise[*].id)
+}
