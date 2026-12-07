@@ -18,6 +18,8 @@ vars:
   # dbt が書いてよいデータセット。Terraform の sa-dbt に dataEditor を渡したものだけ。
   # ここにないデータセットを schema に指定すると parse の時点で落ちる（macros/generate_schema_name.sql）
   allowed_datasets: [c1_star, raw_vault, c2_graph, c3_mart, c4_mart]
+  # property_graph materialization の動作確認（models/smoke/）: dbt build -s tag:smoke --vars '{smoke_property_graph: true}'
+  smoke_property_graph: false
 
 models:
   dbt_gcp_enhance:
@@ -35,6 +37,11 @@ models:
         +materialized: table
       crm:
         +enabled: "{{ var('phase_b', false) }}"
+    smoke:
+      # 動作確認用。既定では無効
+      +schema: c1_star
+      +tags: ["smoke"]
+      +enabled: "{{ var('smoke_property_graph', false) }}"
 
 data_tests:
   dbt_gcp_enhance:

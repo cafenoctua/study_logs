@@ -1,0 +1,14 @@
+models:
+  - name: smoke_pg_order_lines
+    description: "property_graph materialization の動作確認用の Graph（staging の注文・明細・商品）。smoke_property_graph: true のときだけ有効"
+  - name: smoke_pg_expand
+    description: "GRAPH_EXPAND + AGG の動作確認用。カテゴリ別の数量・金額・注文数。smoke_property_graph: true のときだけ有効"
+    columns:
+      - name: category
+        description: 商品の現在のカテゴリ
+      - name: total_quantity
+        description: 数量の合計（明細の粒度）
+      - name: total_line_amount
+        description: 明細金額の合計（明細の粒度）
+      - name: order_count
+        description: 注文数（注文の粒度。明細で fan-out しない）

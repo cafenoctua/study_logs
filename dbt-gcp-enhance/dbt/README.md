@@ -60,9 +60,67 @@ dbt はデータセットを作らない。Terraform で作り、`sa-dbt` に da
 | `models/staging/oms/` | `stg_oms_orders`・`stg_oms_order_lines`・`stg_oms_returns` | view |
 | `models/staging/pim/` | `stg_pim_products`（現在）・`stg_pim_product_history`（届いた履歴の行。今の正は `is_current_record`） | view |
 | `models/staging/crm/` | `stg_crm_members`・`stg_crm_member_devices`（フェーズ B。`phase_b: true` のときだけ有効） | view |
+| `models/smoke/` | `property_graph` の動作確認（`smoke_property_graph: true` のときだけ有効） | property_graph / table |
 
 - GA4 の無効値（空文字・`<Other>`・`(not set)`）は NULL にする（`macros/ga4.sql`。`scripts/data/11_ga4_base.sql` と同じ条件）
 - 日付は America/Los_Angeles で切る（GA4 の `event_date` と合わせる）
+
+## property_graph materialization
+
+Property Graph（BigQuery Graph と Measures）を dbt のモデルとして作る（`macros/materializations/property_graph.sql`）。
+
+### 約束（Graph の生成スクリプトもこれに合わせる）
+
+- config は `materialized='property_graph'` と `static_analysis='off'` の2つ
+  - Fusion の静的解析は `CREATE PROPERTY GRAPH` の構文を知らない（baseline でも `NODE` で構文エラーの warning になる）ので、モデル単位でオフにする
+- モデルの SQL 本体は、`CREATE PROPERTY GRAPH <name>` に続くグラフの定義そのもの
+  - `NODE TABLES (` で始め、必要なら `EDGE TABLES (` を続ける
+  - テーブルは `{{ ref('model') }}` で参照する（Graph も DAG と lineage に載る）
+  - `ref()` は `` `project`.`dataset`.`table` `` に展開されるので、ノード・エッジには `AS <ラベル>` を付け、`REFERENCES` ではそのラベルを使う
+- 実行するのは `CREATE OR REPLACE PROPERTY GRAPH {{ this }} <本体>` だけ。テーブルのデータは作らない
+- 置き場所（データセット）は、ほかのモデルと同じく `schema` で指定する
+
+```sql
+{{ config(materialized='property_graph', static_analysis='off') }}
+
+NODE TABLES (
+  {{ ref('fct_order_lines') }} AS OrderLines
+    KEY (order_line_id)
+    PROPERTIES (order_line_id, order_id, quantity, MEASURE(SUM(quantity)) AS total_quantity),
+  {{ ref('fct_orders') }} AS Orders
+    KEY (order_id)
+    PROPERTIES (order_id, MEASURE(COUNT(order_id)) AS order_count)
+)
+EDGE TABLES (
+  {{ ref('fct_order_lines') }} AS OrderLineOrder
+    KEY (order_line_id)
+    SOURCE KEY (order_id) REFERENCES Orders (order_id)
+    DESTINATION KEY (order_line_id) REFERENCES OrderLines (order_line_id)
+    NO PROPERTIES
+)
+```
+
+### GRAPH_EXPAND に渡すグラフ名
+
+`GRAPH_EXPAND` はグラフ名を文字列で受け取るので、`{{ ref() }}` をそのまま渡せない。マクロ `graph_name(model_name)` を使う。
+
+```sql
+select Orders_order_date, AGG(OrderLines_total_quantity) as total_quantity
+from GRAPH_EXPAND({{ graph_name('c1_graph') }})   -- 'my-project.c1_star.c1_graph' になる
+group by Orders_order_date
+```
+
+- 中で `ref()` を呼ぶので、呼んだモデルは Graph のモデルに依存する（parse 後の manifest の `depends_on` で確認済み）
+- `GRAPH_EXPAND` を使うモデルも `static_analysis='off'` にしておく（baseline では warning は出ないが、strict ではグラフの列を解決できないため）
+
+### 動作確認用のモデル
+
+`models/smoke/property_graph/` に、staging の注文・明細・商品で作る最小の Graph（`smoke_pg_order_lines`）と、
+`GRAPH_EXPAND` + `AGG` で集計するモデル（`smoke_pg_expand`）がある。既定では無効。
+
+```sh
+$DBT build -s tag:smoke --vars '{smoke_property_graph: true}'
+```
 
 ## ネットにつながずに確かめる
 
