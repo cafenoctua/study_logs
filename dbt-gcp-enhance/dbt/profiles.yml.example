@@ -1,0 +1,24 @@
+# ~/.dbt/profiles.yml にコピーするか、このディレクトリに profiles.yml として置いて --profiles-dir . で使う
+# （dbt/profiles.yml は .gitignore 済み）
+#
+# 前提
+#   gcloud auth application-default login 済み（自分のアカウント）
+#   自分のアカウントに sa-dbt の roles/iam.serviceAccountTokenCreator がある（Terraform で付与済み）
+#   export DBT_GCP_PROJECT=<検証用プロジェクトの ID>
+dbt_gcp_enhance:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      impersonate_service_account: "sa-dbt@{{ env_var('DBT_GCP_PROJECT') }}.iam.gserviceaccount.com"
+      project: "{{ env_var('DBT_GCP_PROJECT') }}"
+      # 既定の書き込み先。モデルは dbt_project.yml の +schema で明示する
+      dataset: c1_star
+      location: US
+      threads: 4
+      priority: interactive
+      job_execution_timeout_seconds: 600
+      job_retries: 1
+      # 1クエリあたりの課金上限（10 GB）。GA4 サンプル全期間のスキャンでも収まる
+      maximum_bytes_billed: 10000000000
