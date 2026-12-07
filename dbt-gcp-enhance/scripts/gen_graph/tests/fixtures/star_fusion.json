@@ -1,0 +1,1191 @@
+{
+  "semantic_models": [
+    {
+      "name": "dim_date",
+      "defaults": null,
+      "description": "日付ディメンション（1日1行）",
+      "node_relation": {
+        "alias": "dim_date",
+        "schema_name": "c1_mart",
+        "database": "dbt-gcp-enhance-dev",
+        "relation_name": "`dbt-gcp-enhance-dev`.`c1_mart`.`dim_date`"
+      },
+      "primary_entity": null,
+      "entities": [
+        {
+          "name": "date",
+          "type": "primary",
+          "description": null,
+          "label": null,
+          "role": null,
+          "expr": "date_day",
+          "config": null,
+          "metadata": null
+        }
+      ],
+      "measures": [],
+      "dimensions": [
+        {
+          "name": "date_day",
+          "type": "time",
+          "description": "日付",
+          "label": null,
+          "is_partition": false,
+          "type_params": {
+            "time_granularity": "day",
+            "validity_params": null
+          },
+          "expr": "date_day",
+          "metadata": null,
+          "config": null
+        },
+        {
+          "name": "year_month",
+          "type": "categorical",
+          "description": "年月（YYYY-MM）",
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "FORMAT_DATE('%Y-%m', date_day)",
+          "metadata": null,
+          "config": null
+        },
+        {
+          "name": "is_weekend",
+          "type": "categorical",
+          "description": "土日なら true",
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "is_weekend",
+          "metadata": null,
+          "config": null
+        }
+      ],
+      "label": null,
+      "metadata": null,
+      "config": null
+    },
+    {
+      "name": "dim_members",
+      "defaults": null,
+      "description": "会員ディメンション（CRM、1会員1行）",
+      "node_relation": {
+        "alias": "dim_members",
+        "schema_name": "c1_mart",
+        "database": "dbt-gcp-enhance-dev",
+        "relation_name": "`dbt-gcp-enhance-dev`.`c1_mart`.`dim_members`"
+      },
+      "primary_entity": null,
+      "entities": [
+        {
+          "name": "member",
+          "type": "primary",
+          "description": "会員 ID",
+          "label": null,
+          "role": null,
+          "expr": "member_id",
+          "config": null,
+          "metadata": null
+        }
+      ],
+      "measures": [],
+      "dimensions": [
+        {
+          "name": "joined_at",
+          "type": "time",
+          "description": "入会日",
+          "label": null,
+          "is_partition": false,
+          "type_params": {
+            "time_granularity": "day",
+            "validity_params": null
+          },
+          "expr": "joined_at",
+          "metadata": null,
+          "config": null
+        },
+        {
+          "name": "member_rank",
+          "type": "categorical",
+          "description": "会員ランク",
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "member_rank",
+          "metadata": null,
+          "config": null
+        },
+        {
+          "name": "prefecture",
+          "type": "categorical",
+          "description": "都道府県",
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "prefecture",
+          "metadata": null,
+          "config": null
+        }
+      ],
+      "label": null,
+      "metadata": null,
+      "config": null
+    },
+    {
+      "name": "dim_products",
+      "defaults": null,
+      "description": "商品ディメンション（PIM、現在の値）",
+      "node_relation": {
+        "alias": "product_master",
+        "schema_name": "c1_mart",
+        "database": "dbt-gcp-enhance-dev",
+        "relation_name": "`dbt-gcp-enhance-dev`.`c1_mart`.`product_master`"
+      },
+      "primary_entity": null,
+      "entities": [
+        {
+          "name": "product",
+          "type": "primary",
+          "description": "商品 ID",
+          "label": null,
+          "role": null,
+          "expr": "product_id",
+          "config": null,
+          "metadata": null
+        }
+      ],
+      "measures": [],
+      "dimensions": [
+        {
+          "name": "product_name",
+          "type": "categorical",
+          "description": "商品名",
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "product_name",
+          "metadata": null,
+          "config": null
+        },
+        {
+          "name": "category",
+          "type": "categorical",
+          "description": "カテゴリ",
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "category",
+          "metadata": null,
+          "config": null
+        },
+        {
+          "name": "brand",
+          "type": "categorical",
+          "description": null,
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "brand",
+          "metadata": null,
+          "config": null
+        }
+      ],
+      "label": null,
+      "metadata": null,
+      "config": {
+        "meta": {
+          "gen_graph": {
+            "ref": "dim_products"
+          }
+        }
+      }
+    },
+    {
+      "name": "fct_orders",
+      "defaults": null,
+      "description": "受注ファクト（OMS、1注文1行）",
+      "node_relation": {
+        "alias": "fct_orders",
+        "schema_name": "c1_mart",
+        "database": "dbt-gcp-enhance-dev",
+        "relation_name": "`dbt-gcp-enhance-dev`.`c1_mart`.`fct_orders`"
+      },
+      "primary_entity": null,
+      "entities": [
+        {
+          "name": "order",
+          "type": "primary",
+          "description": "注文 ID",
+          "label": null,
+          "role": null,
+          "expr": "order_id",
+          "config": null,
+          "metadata": null
+        },
+        {
+          "name": "member",
+          "type": "foreign",
+          "description": null,
+          "label": null,
+          "role": null,
+          "expr": "member_id",
+          "config": null,
+          "metadata": null
+        },
+        {
+          "name": "date",
+          "type": "foreign",
+          "description": null,
+          "label": null,
+          "role": null,
+          "expr": "order_date",
+          "config": null,
+          "metadata": null
+        },
+        {
+          "name": "session",
+          "type": "foreign",
+          "description": "GA4 のセッション（未モデル化）",
+          "label": null,
+          "role": null,
+          "expr": "ga_session_id",
+          "config": null,
+          "metadata": null
+        }
+      ],
+      "measures": [],
+      "dimensions": [
+        {
+          "name": "ordered_at",
+          "type": "time",
+          "description": "注文日時",
+          "label": null,
+          "is_partition": false,
+          "type_params": {
+            "time_granularity": "day",
+            "validity_params": null
+          },
+          "expr": "ordered_at",
+          "metadata": null,
+          "config": null
+        },
+        {
+          "name": "order_status",
+          "type": "categorical",
+          "description": "注文ステータス",
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "order_status",
+          "metadata": null,
+          "config": null
+        },
+        {
+          "name": "channel",
+          "type": "categorical",
+          "description": null,
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "channel",
+          "metadata": null,
+          "config": null
+        }
+      ],
+      "label": null,
+      "metadata": null,
+      "config": null
+    },
+    {
+      "name": "fct_order_lines",
+      "defaults": null,
+      "description": "受注明細ファクト（1明細1行）",
+      "node_relation": {
+        "alias": "fct_order_lines",
+        "schema_name": "c1_mart",
+        "database": "dbt-gcp-enhance-dev",
+        "relation_name": "`dbt-gcp-enhance-dev`.`c1_mart`.`fct_order_lines`"
+      },
+      "primary_entity": null,
+      "entities": [
+        {
+          "name": "order_line",
+          "type": "primary",
+          "description": null,
+          "label": null,
+          "role": null,
+          "expr": "order_line_id",
+          "config": null,
+          "metadata": null
+        },
+        {
+          "name": "order",
+          "type": "foreign",
+          "description": null,
+          "label": null,
+          "role": null,
+          "expr": "order_id",
+          "config": null,
+          "metadata": null
+        },
+        {
+          "name": "product",
+          "type": "foreign",
+          "description": null,
+          "label": null,
+          "role": null,
+          "expr": "product_id",
+          "config": null,
+          "metadata": null
+        }
+      ],
+      "measures": [],
+      "dimensions": [
+        {
+          "name": "ordered_at",
+          "type": "time",
+          "description": null,
+          "label": null,
+          "is_partition": false,
+          "type_params": {
+            "time_granularity": "day",
+            "validity_params": null
+          },
+          "expr": "ordered_at",
+          "metadata": null,
+          "config": null
+        },
+        {
+          "name": "line_status",
+          "type": "categorical",
+          "description": null,
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "line_status",
+          "metadata": null,
+          "config": null
+        }
+      ],
+      "label": null,
+      "metadata": null,
+      "config": null
+    },
+    {
+      "name": "fct_returns",
+      "defaults": null,
+      "description": "返品ファクト（1返品1行、部分返品あり）",
+      "node_relation": {
+        "alias": "fct_returns",
+        "schema_name": "c1_mart",
+        "database": "dbt-gcp-enhance-dev",
+        "relation_name": "`dbt-gcp-enhance-dev`.`c1_mart`.`fct_returns`"
+      },
+      "primary_entity": null,
+      "entities": [
+        {
+          "name": "return",
+          "type": "primary",
+          "description": null,
+          "label": null,
+          "role": null,
+          "expr": "return_id",
+          "config": null,
+          "metadata": null
+        },
+        {
+          "name": "order_line",
+          "type": "foreign",
+          "description": null,
+          "label": null,
+          "role": null,
+          "expr": "order_line_id",
+          "config": null,
+          "metadata": null
+        }
+      ],
+      "measures": [],
+      "dimensions": [
+        {
+          "name": "returned_at",
+          "type": "time",
+          "description": null,
+          "label": null,
+          "is_partition": false,
+          "type_params": {
+            "time_granularity": "day",
+            "validity_params": null
+          },
+          "expr": "returned_at",
+          "metadata": null,
+          "config": null
+        },
+        {
+          "name": "return_reason",
+          "type": "categorical",
+          "description": "返品理由",
+          "label": null,
+          "is_partition": false,
+          "type_params": null,
+          "expr": "return_reason",
+          "metadata": null,
+          "config": null
+        }
+      ],
+      "label": null,
+      "metadata": null,
+      "config": null
+    }
+  ],
+  "metrics": [
+    {
+      "name": "member_count",
+      "description": "会員数",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "member_id",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "dim_members",
+          "agg": "count_distinct",
+          "agg_params": null,
+          "agg_time_dimension": "joined_at",
+          "non_additive_dimension": null,
+          "expr": "member_id"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "points_balance",
+      "description": "ポイント残高（月末時点）",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "points_balance",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "dim_members",
+          "agg": "sum",
+          "agg_params": null,
+          "agg_time_dimension": "joined_at",
+          "non_additive_dimension": {
+            "name": "joined_at",
+            "window_choice": "max",
+            "window_groupings": []
+          },
+          "expr": "points_balance"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "product_count",
+      "description": "商品数",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "product_id",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "dim_products",
+          "agg": "count_distinct",
+          "agg_params": null,
+          "agg_time_dimension": null,
+          "non_additive_dimension": null,
+          "expr": "product_id"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "order_count",
+      "description": "注文数",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "1",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_orders",
+          "agg": "sum",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "1"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "revenue",
+      "description": "売上（税込、送料除く）",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "order_amount",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_orders",
+          "agg": "sum",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "order_amount"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "average_order_amount",
+      "description": "平均注文金額",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "order_amount",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_orders",
+          "agg": "average",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "order_amount"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "buyer_count",
+      "description": "購入会員数",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "member_id",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_orders",
+          "agg": "count_distinct",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "member_id"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "shipping_fee_total",
+      "description": null,
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "shipping_fee",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_orders",
+          "agg": "sum",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "shipping_fee"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "completed_order_count",
+      "description": "完了した注文数",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "1",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_orders",
+          "agg": "sum",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "1"
+        }
+      },
+      "filter": {
+        "where_filters": [
+          {
+            "where_sql_template": "{{ Dimension('order__order_status') }} = 'completed'"
+          }
+        ]
+      },
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "quantity_total",
+      "description": "販売数量",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "quantity",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_order_lines",
+          "agg": "sum",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "quantity"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "line_amount_total",
+      "description": "明細金額の合計",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "line_amount",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_order_lines",
+          "agg": "sum",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "line_amount"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "max_unit_price",
+      "description": null,
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "unit_price",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_order_lines",
+          "agg": "max",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "unit_price"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "min_unit_price",
+      "description": null,
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "unit_price",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_order_lines",
+          "agg": "min",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "unit_price"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "median_unit_price",
+      "description": "単価の中央値",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "unit_price",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_order_lines",
+          "agg": "median",
+          "agg_params": null,
+          "agg_time_dimension": "ordered_at",
+          "non_additive_dimension": null,
+          "expr": "unit_price"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "return_count",
+      "description": "返品件数",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "return_id",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_returns",
+          "agg": "count",
+          "agg_params": null,
+          "agg_time_dimension": "returned_at",
+          "non_additive_dimension": null,
+          "expr": "return_id"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "returned_amount",
+      "description": "返金額",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "return_amount",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_returns",
+          "agg": "sum",
+          "agg_params": null,
+          "agg_time_dimension": "returned_at",
+          "non_additive_dimension": null,
+          "expr": "return_amount"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "full_refund_count",
+      "description": "全額返金の件数",
+      "type": "simple",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "is_full_refund",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": {
+          "semantic_model": "fct_returns",
+          "agg": "sum_boolean",
+          "agg_params": null,
+          "agg_time_dimension": "returned_at",
+          "non_additive_dimension": null,
+          "expr": "is_full_refund"
+        }
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "return_rate",
+      "description": "返金額 / 売上",
+      "type": "ratio",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": {
+          "name": "returned_amount",
+          "filter": null,
+          "alias": null,
+          "offset_window": null,
+          "offset_to_grain": null
+        },
+        "denominator": {
+          "name": "revenue",
+          "filter": null,
+          "alias": null,
+          "offset_window": null,
+          "offset_to_grain": null
+        },
+        "expr": null,
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "net_revenue",
+      "description": "売上 - 返金額",
+      "type": "derived",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": "revenue - returned_amount",
+        "window": null,
+        "grain_to_date": null,
+        "metrics": [
+          {
+            "name": "revenue",
+            "filter": null,
+            "alias": null,
+            "offset_window": null,
+            "offset_to_grain": null
+          },
+          {
+            "name": "returned_amount",
+            "filter": null,
+            "alias": null,
+            "offset_window": null,
+            "offset_to_grain": null
+          }
+        ],
+        "conversion_type_params": null,
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "revenue_mtd",
+      "description": "月初からの累積売上",
+      "type": "cumulative",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": null,
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": null,
+        "cumulative_type_params": {
+          "window": null,
+          "grain_to_date": "month",
+          "period_agg": "first",
+          "metric": {
+            "name": "revenue",
+            "filter": null,
+            "alias": null,
+            "offset_window": null,
+            "offset_to_grain": null
+          }
+        },
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    },
+    {
+      "name": "member_purchase_conversion",
+      "description": "会員が入会後7日以内に購入した割合",
+      "type": "conversion",
+      "type_params": {
+        "measure": null,
+        "input_measures": [],
+        "numerator": null,
+        "denominator": null,
+        "expr": null,
+        "window": null,
+        "grain_to_date": null,
+        "metrics": null,
+        "conversion_type_params": {
+          "base_measure": null,
+          "base_metric": {
+            "name": "member_count",
+            "filter": null,
+            "alias": null,
+            "offset_window": null,
+            "offset_to_grain": null
+          },
+          "conversion_measure": null,
+          "conversion_metric": {
+            "name": "order_count",
+            "filter": null,
+            "alias": null,
+            "offset_window": null,
+            "offset_to_grain": null
+          },
+          "entity": "member",
+          "calculation": "conversion_rate",
+          "window": {
+            "count": 7,
+            "granularity": "day"
+          },
+          "constant_properties": null
+        },
+        "cumulative_type_params": null,
+        "join_to_timespine": false,
+        "fill_nulls_with": null,
+        "is_private": false,
+        "metric_aggregation_params": null
+      },
+      "filter": null,
+      "metadata": null,
+      "label": null,
+      "config": null,
+      "time_granularity": null
+    }
+  ],
+  "project_configuration": {
+    "dsi_package_version": {
+      "major_version": "",
+      "minor_version": "",
+      "patch_version": ""
+    },
+    "metadata": null,
+    "time_spines": [],
+    "time_spine_table_configurations": []
+  },
+  "saved_queries": []
+}
