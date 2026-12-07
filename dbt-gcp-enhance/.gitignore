@@ -14,6 +14,7 @@ dbt/target/
 dbt/logs/
 dbt/dbt_packages/
 dbt/.user.yml
+dbt/profiles.yml
 
 # 評価結果の書き出し（記事用に残すものは明示的に add する）
 eval/out/
