@@ -1,0 +1,58 @@
+snapshots:
+  - name: dim_product_scd2
+    description: |
+      商品の SCD2 ディメンション（C0/C1 で共有、C4 も使う）。
+      grain: 1行 = 1商品の1版（product_version_key）× snapshot が取り込んだ時点。
+      - 業務上の有効期間は valid_from / valid_to（PIM の版）。注文時点のカテゴリ・定価はこちらで引く
+      - dbt_valid_from / dbt_valid_to は、その版の内容を dbt が知っていた期間（あとから届いた訂正で切り替わる）
+      - 今の正の行は dbt_valid_to IS NULL。注文時点の版は「dbt_valid_to IS NULL かつ valid_from <= ordered_at < valid_to」
+    relation: ref('stg_pim_product_versions')
+    config:
+      schema: c1_star
+      unique_key: product_version_key
+      strategy: timestamp
+      updated_at: recorded_at
+      persist_docs:
+        relation: true
+        columns: true
+      meta:
+        grain: [product_version_key, dbt_valid_from]
+    columns:
+      - name: dbt_scd_id
+        description: snapshot の行のキー
+        data_tests:
+          - unique
+          - not_null
+      - name: product_version_key
+        description: 版のキー（product_id|valid_from の日付）
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "dbt_valid_to is null"
+      - name: product_id
+        description: 商品 ID
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_id
+      - name: list_price
+        description: その版の定価（USD）
+      - name: category
+        description: その版のカテゴリ
+      - name: valid_from
+        description: 版が効き始める時刻（America/Los_Angeles の0時）
+        data_tests:
+          - not_null
+      - name: valid_to
+        description: 版が効かなくなる時刻（次の版の valid_from）。最新の版は NULL
+      - name: recorded_at
+        description: その版の内容が PIM に届いた時刻
+      - name: dbt_valid_from
+        description: dbt がその内容を正として持ち始めた時刻（= recorded_at）
+      - name: dbt_valid_to
+        description: dbt がその内容を正として持たなくなった時刻。今の正は NULL
+      - name: dbt_updated_at
+        description: snapshot の更新時刻（= recorded_at）

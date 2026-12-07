@@ -7,6 +7,7 @@ require-dbt-version: [">=2.0.0", "<3.0.0"]
 model-paths: ["models"]
 macro-paths: ["macros"]
 snapshot-paths: ["snapshots"]
+analysis-paths: ["analyses"]
 test-paths: ["tests"]
 
 vars:
@@ -37,6 +38,14 @@ models:
         +materialized: table
       crm:
         +enabled: "{{ var('phase_b', false) }}"
+    marts:
+      c1_star:
+        # C0/C1 で共有するスター（公開層）。contract を enforced にする
+        +schema: c1_star
+        +materialized: table
+        +tags: ["c1_star", "public"]
+        +contract:
+          enforced: true
     smoke:
       # 動作確認用。既定では無効
       +schema: c1_star
