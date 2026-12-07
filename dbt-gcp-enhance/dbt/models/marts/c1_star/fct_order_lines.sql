@@ -1,0 +1,34 @@
+with lines as (
+    select * from {{ ref('stg_oms_order_lines') }}
+),
+
+orders as (
+    select * from {{ ref('stg_oms_orders') }}
+),
+
+-- 今の正の版（訂正済み）。版の有効期間は重ならない
+product_versions as (
+    select product_version_key, product_id, valid_from, valid_to
+    from {{ ref('dim_product_scd2') }}
+    where dbt_valid_to is null
+)
+
+select
+    l.order_line_id,
+    l.order_id,
+    l.line_number,
+    l.product_id,
+    v.product_version_key,
+    o.user_pseudo_id,
+    o.ordered_at,
+    o.order_date,
+    o.is_cancelled,
+    l.quantity,
+    l.unit_price,
+    l.line_amount
+from lines as l
+inner join orders as o using (order_id)
+left join product_versions as v
+    on v.product_id = l.product_id
+    and v.valid_from <= o.ordered_at
+    and (v.valid_to is null or o.ordered_at < v.valid_to)

@@ -55,3 +55,30 @@ models:
         description: その行が PIM に届いた時刻。訂正の行は誤りの行より後
       - name: is_current_record
         description: 同じ版のうち最後に届いた行か（訂正があれば訂正の行だけが true）
+
+  - name: stg_pim_product_versions
+    description: |
+      商品の版。grain: 1行 = 1商品の1版（product_id × valid_from）。
+      届いた履歴の行のうち、版ごとに最後に届いた行（訂正があれば訂正の行）だけを残したもの。dim_product_scd2 の入力
+    columns:
+      - name: product_version_key
+        description: 版のキー（product_id|valid_from の日付）
+        data_tests:
+          - unique
+          - not_null
+      - name: product_id
+        description: 商品 ID
+        data_tests:
+          - not_null
+      - name: list_price
+        description: その版の定価（USD）
+      - name: category
+        description: その版のカテゴリ
+      - name: valid_from
+        description: 版が効き始める時刻
+        data_tests:
+          - not_null
+      - name: valid_to
+        description: 版が効かなくなる時刻。最新の版は NULL
+      - name: recorded_at
+        description: その版の行が届いた時刻（訂正があれば訂正が届いた時刻）

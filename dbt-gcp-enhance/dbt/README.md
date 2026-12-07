@@ -58,12 +58,41 @@ dbt はデータセットを作らない。Terraform で作り、`sa-dbt` に da
 |---|---|---|
 | `models/staging/ga4/` | `stg_ga4_events`（1イベント）、`stg_ga4_event_items`（イベント × 商品）、`stg_ga4_sessions`（1セッション） | table（GA4 の再スキャンを避ける） |
 | `models/staging/oms/` | `stg_oms_orders`・`stg_oms_order_lines`・`stg_oms_returns` | view |
-| `models/staging/pim/` | `stg_pim_products`（現在）・`stg_pim_product_history`（届いた履歴の行。今の正は `is_current_record`） | view |
+| `models/staging/pim/` | `stg_pim_products`（現在）・`stg_pim_product_history`（届いた履歴の行。今の正は `is_current_record`）・`stg_pim_product_versions`（版ごとの今の正） | view |
 | `models/staging/crm/` | `stg_crm_members`・`stg_crm_member_devices`（フェーズ B。`phase_b: true` のときだけ有効） | view |
+| `models/marts/c1_star/` | C0/C1 で共有するスター（下記） | table（contract enforced） |
+| `snapshots/` | `dim_product_scd2`（`c1_star`） | snapshot |
+| `analyses/c0/` | C0（素の SQL）で問いを解く SQL。`dbt compile` で展開を確かめる | — |
 | `models/smoke/` | `property_graph` の動作確認（`smoke_property_graph: true` のときだけ有効） | property_graph / table |
 
 - GA4 の無効値（空文字・`<Other>`・`(not set)`）は NULL にする（`macros/ga4.sql`。`scripts/data/11_ga4_base.sql` と同じ条件）
 - 日付は America/Los_Angeles で切る（GA4 の `event_date` と合わせる）
+
+## C0/C1 のスター（`c1_star`）
+
+C0（素の SQL）と C1（Measures）で同じテーブルを使う。C1 = C0 + `property_graph`（M4 で生成する）。
+
+| モデル | grain（1行 =） | 主なキー |
+|---|---|---|
+| `fct_orders` | 1注文 | `order_id`。`session_key` → `fct_sessions`、`order_date` → `dim_date` |
+| `fct_order_lines` | 1注文の1明細 | `order_line_id`。`order_id` → `fct_orders`、`product_id` → `dim_product`、`product_version_key` → `dim_product_scd2` |
+| `fct_returns` | 1返品 | `return_id`。`order_line_id` → `fct_order_lines` |
+| `fct_sessions` | 1セッション（端末単位） | `session_key` |
+| `dim_date` | 1日（2020-01-01〜2021-12-31） | `date_day` |
+| `dim_product` | 1商品（現在の状態） | `product_id` |
+| `dim_product_scd2` | 1商品の1版 × dbt が取り込んだ時点（snapshot） | `product_version_key`（`dbt_valid_to IS NULL` の行で一意） |
+| `dim_member` | （フェーズ B。M10 で足す。今は無効） | |
+
+- grain は各モデルの description の先頭と `meta.grain` に書いてある
+- 公開層なので model contract を enforced にし、主キーの制約（BigQuery では NOT ENFORCED）を付けた。snapshot には contract を付けられないのでテストだけ
+- 売上は `fct_order_lines.line_amount`（または `fct_orders.merchandise_amount`）を、`is_cancelled = false` で集計する
+- カテゴリは2通り
+  - 現在のカテゴリ: `product_id` → `dim_product`
+  - 注文した時点のカテゴリ: `product_version_key` → `dim_product_scd2`（`dbt_valid_to IS NULL`）
+- `dim_product_scd2` は `stg_pim_product_versions` の snapshot（`strategy: timestamp`、`updated_at: recorded_at`）
+  - 業務上の有効期間は `valid_from` / `valid_to`（PIM の版）
+  - `dbt_valid_from` / `dbt_valid_to` は、その版の内容を dbt が知っていた期間。あとから届く訂正で切り替わる
+- K1 を C0 で解く SQL: `analyses/c0/k1_daily_category_sales.sql`
 
 ## property_graph materialization
 
@@ -135,3 +164,4 @@ DBT_GCP_PROJECT=dummy-project $DBT compile --static-analysis baseline   # スキ
 ```
 
 - baseline では列名・型は確かめられない（ソースのスキーマを取りに行かないため）。列の誤りは実際の `dbt build` で見つける
+- model contract と SQL の列のずれも、baseline では検出されない（試した）。`--static-analysis strict` はソースのスキーマを BigQuery から取りに行くので、接続が要る
