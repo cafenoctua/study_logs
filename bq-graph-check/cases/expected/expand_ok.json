@@ -1,0 +1,19 @@
+{
+  "case": "expand_ok",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "customer_name",
+      "type": "STRING"
+    },
+    {
+      "name": "revenue",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "order_count",
+      "type": "INTEGER"
+    }
+  ]
+}

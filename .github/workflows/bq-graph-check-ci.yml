@@ -1,0 +1,29 @@
+# bq-graph-check の CI（BigQuery 不要: GoogleSQL エンジンでローカル解析するだけ）
+name: bq-graph-check-ci
+on:
+  pull_request:
+    paths:
+      - "bq-graph-check/**"
+      - ".github/workflows/bq-graph-check-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "bq-graph-check/**"
+      - ".github/workflows/bq-graph-check-ci.yml"
+defaults:
+  run:
+    working-directory: bq-graph-check
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      # ビルド済み GoogleSQL エンジンのダウンロード結果（target/ 配下）もキャッシュされる
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: bq-graph-check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
