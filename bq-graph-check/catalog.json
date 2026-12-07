@@ -1,4 +1,5 @@
 {
+  "project": "my-test-82493",
   "dbt_graph_verify": {
     "stg_orders": [
       {"name": "order_id", "type": "INT64"},
