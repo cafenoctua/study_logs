@@ -17,6 +17,10 @@ pub struct Column {
 /// dataset -> table -> columns
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Catalog {
+    /// BigQuery の project ID（任意）。指定すると `project.dataset.table` でも引け、
+    /// GRAPH_NODE などの型表示に BigQuery と同じく project 名が入る。
+    #[serde(default)]
+    pub project: Option<String>,
     #[serde(flatten)]
     pub datasets: BTreeMap<String, BTreeMap<String, Vec<Column>>>,
     /// add_graph_ddl で登録した property graph
@@ -196,7 +200,12 @@ struct LocalError(String);
 
 impl From<googlesql::Error> for LocalError {
     fn from(e: googlesql::Error) -> Self {
-        Self(bigquery_style_message(&e.to_string()))
+        // GoogleSQL 自身のエラーは Display に付く `googlesql error: ` を落とし、本文だけを使う
+        let message = match e {
+            googlesql::Error::GoogleSql(sql_error) => sql_error.to_string(),
+            other => other.to_string(),
+        };
+        Self(bigquery_style_message(&message))
     }
 }
 
@@ -247,8 +256,7 @@ fn to_table_def(name: &str, columns: &[Column]) -> googlesql::TableDef {
 }
 
 fn to_googlesql_catalog(catalog: &Catalog) -> googlesql::Catalog {
-    googlesql::Catalog {
-        catalogs: catalog
+    let datasets: Vec<googlesql::NamedCatalog> = catalog
             .datasets
             .iter()
             .map(|(dataset, tables)| googlesql::NamedCatalog {
@@ -264,9 +272,15 @@ fn to_googlesql_catalog(catalog: &Catalog) -> googlesql::Catalog {
                     ..Default::default()
                 },
             })
-            .collect(),
-        ..Default::default()
-    }
+            .collect();
+    // project があれば `dataset.x` に加えて `project.dataset.x` でも引けるようにする
+    // （graph の FullName が project 付きになり、GoogleSQL はそのパスで graph を引き直す）
+    let project = catalog.project.iter().map(|p| googlesql::NamedCatalog {
+        name: p.clone(),
+        catalog: googlesql::Catalog { catalogs: datasets.clone(), ..Default::default() },
+    });
+    let catalogs = project.chain(datasets.iter().cloned()).collect();
+    googlesql::Catalog { catalogs, ..Default::default() }
 }
 
 fn column_index(columns: &[Column], name: &str) -> u32 {
@@ -331,5 +345,10 @@ fn to_property_graph_def(g: &GraphModel, catalog: &Catalog) -> googlesql::Proper
         })
         .collect();
     // name_path を dataset.graph にする（vendor パッチで分割される）。FullName が dataset 付きでないと引き直しに失敗する
-    googlesql::PropertyGraphDef { name: format!("{}.{}", g.dataset, g.name), node_tables, edge_tables }
+    // project があれば project.dataset.graph にし、型表示を BigQuery の GRAPH_NODE(`project`.dataset.graph) にそろえる
+    let name = match &catalog.project {
+        Some(p) => format!("{p}.{}.{}", g.dataset, g.name),
+        None => format!("{}.{}", g.dataset, g.name),
+    };
+    googlesql::PropertyGraphDef { name, node_tables, edge_tables }
 }
