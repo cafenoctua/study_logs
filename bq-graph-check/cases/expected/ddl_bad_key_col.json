@@ -1,0 +1,6 @@
+{
+  "case": "ddl_bad_key_col",
+  "ok": false,
+  "error": "Column 'customer_idX' not found in table 'dbt_graph_verify.stg_customers' at [11:10]",
+  "schema": null
+}

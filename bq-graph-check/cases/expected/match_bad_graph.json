@@ -1,0 +1,6 @@
+{
+  "case": "match_bad_graph",
+  "ok": false,
+  "error": "BigQuery error in query operation: Not found: Property graph <project>:dbt_graph_verify.no_such_graph",
+  "schema": null
+}

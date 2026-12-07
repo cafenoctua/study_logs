@@ -1,6 +1,6 @@
 {
   "case": "match_bad_prop",
   "ok": false,
-  "error": "Property nameX is not exposed by element type GRAPH_NODE(`my-test-82493`.dbt_graph_verify.shop_graph)<customer_id INT64, customer_name STRING> at [5:12]",
+  "error": "Property nameX is not exposed by element type GRAPH_NODE(`<project>`.dbt_graph_verify.shop_graph)<customer_id INT64, customer_name STRING> at [5:12]",
   "schema": null
 }

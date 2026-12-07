@@ -1,0 +1,6 @@
+{
+  "case": "expand_two_roots",
+  "ok": false,
+  "error": "Invalid table-valued function graph_expand Graph must have at least one valid edge if there are multiple node tables. at [2:6]",
+  "schema": null
+}

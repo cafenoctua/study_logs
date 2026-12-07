@@ -1,0 +1,6 @@
+{
+  "case": "expand_agg_non_measure",
+  "ok": false,
+  "error": "No matching signature for aggregate function AGG Argument types: NUMERIC Signature: AGG(MEASURE<T1>) Argument 1: expected MEASURE<T1>, found NUMERIC at [3:3]",
+  "schema": null
+}

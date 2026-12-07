@@ -69,3 +69,21 @@ pub fn catalog_with_graph() -> Catalog {
     c.add_graph_ddl(&case_sql("ddl_ok")).expect("graph ddl registers");
     c
 }
+
+/// stg_* に加え、cases/ddl_ok.sql の graph と scripts/setup_bq.sql の検証用 graph（ge_*）を登録したカタログ
+pub fn catalog_with_setup_graphs() -> Catalog {
+    let mut c = catalog_with_graph();
+    let setup = std::fs::read_to_string(root().join("scripts/setup_bq.sql")).expect("setup_bq.sql");
+    for stmt in setup.split(';') {
+        let ddl: String = stmt.lines().filter(|l| !l.trim_start().starts_with("--")).collect::<Vec<_>>().join("\n");
+        if !ddl.trim().is_empty() {
+            c.add_graph_ddl(&ddl).unwrap_or_else(|e| panic!("setup ddl registers: {e}\n{ddl}"));
+        }
+    }
+    c
+}
+
+/// golden のエラー位置（末尾の `at [行:列]`）
+pub fn error_location(err: &str) -> Option<&str> {
+    err.rsplit_once(" at [").map(|(_, p)| p.trim_end_matches(']'))
+}

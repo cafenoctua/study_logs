@@ -1,0 +1,6 @@
+{
+  "case": "ddl_missing_key",
+  "ok": false,
+  "error": "The node table 'dbt_graph_verify.stg_orders' does not have primary key defined; graph element table keys must be explicitly defined at [3:3]",
+  "schema": null
+}
