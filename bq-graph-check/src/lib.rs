@@ -1,6 +1,8 @@
 //! BigQuery Graph / Measures をローカルで静的解析するスパイク。
+pub mod catalog_input;
 pub mod graph_expand;
 pub mod graph_model;
+pub mod sql_type;
 
 use graph_model::GraphModel;
 use serde::Deserialize;
@@ -219,21 +221,7 @@ fn bigquery_style_message(message: &str) -> String {
 }
 
 pub(crate) fn to_column_type(ty: &str) -> googlesql::ColumnType {
-    use googlesql::ColumnType as T;
-    match ty {
-        "INT64" => T::Int64,
-        "STRING" => T::String,
-        "BOOL" => T::Bool,
-        "FLOAT64" => T::Float64,
-        "NUMERIC" => T::Numeric,
-        "BIGNUMERIC" => T::BigNumeric,
-        "DATE" => T::Date,
-        "DATETIME" => T::Datetime,
-        "TIMESTAMP" => T::Timestamp,
-        "BYTES" => T::Bytes,
-        "JSON" => T::Json,
-        other => panic!("unsupported column type in catalog: {other}"),
-    }
+    sql_type::parse(ty).unwrap_or_else(|e| panic!("unsupported column type in catalog: {e}"))
 }
 
 fn to_table_def(name: &str, columns: &[Column]) -> googlesql::TableDef {
