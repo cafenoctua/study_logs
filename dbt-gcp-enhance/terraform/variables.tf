@@ -83,3 +83,27 @@ variable "reservation_max_slots" {
     error_message = "reservation_max_slots は 50 の倍数で指定してください。"
   }
 }
+
+variable "catalog_location" {
+  description = "Knowledge Catalog の entry group とステージング用バケットのロケーション。BigQuery のデータセット（US）へのエントリリンクは同じリージョンのものしか張れない"
+  type        = string
+  default     = "us"
+}
+
+variable "catalog_entry_group_id" {
+  description = "dbt メタデータの取り込み先の entry group の ID"
+  type        = string
+  default     = "dbt-metadata-ingestion"
+}
+
+variable "enable_dbt_catalog_import" {
+  description = "dbt の成果物を Knowledge Catalog に取り込むか。dbt build と dbt parse --write-catalog の後に true にする"
+  type        = bool
+  default     = false
+}
+
+variable "dbt_artifacts_path" {
+  description = "dbt の成果物（manifest.json など）のディレクトリ。このディレクトリからの相対パス"
+  type        = string
+  default     = "../dbt/target"
+}

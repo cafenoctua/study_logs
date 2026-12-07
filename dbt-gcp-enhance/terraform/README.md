@@ -15,6 +15,7 @@ Terraform で作る検証用の Google Cloud リソース。実装は notes#112�
 | `iam.tf` | `sa-dbt`・`sa-eval`、IAM、自分のアカウントへの `serviceAccountTokenCreator` |
 | `budget.tf` | 予算アラート（50% / 90% / 100%） |
 | `reservation.tf` | Enterprise の autoscale 予約と割り当て（`enable_enterprise_reservation` が `true` のときだけ） |
+| `catalog.tf` | Knowledge Catalog の entry group、取り込み用のステージングバケット、dbt メタデータの取り込み（`enable_dbt_catalog_import` が `true` のときだけ） |
 
 ## 権限の設計
 
@@ -128,6 +129,26 @@ ON にする:
 2. `terraform plan` で、予約と割り当ての2つだけが増えることを確認する
 3. `terraform apply`
 4. 確認: `bq ls --reservation --project_id=<PROJECT_ID> --location=US` に `enterprise-gql` が出ること。GQL のクエリが通ること
+
+## Knowledge Catalog に dbt を取り込む
+
+dbt の成果物を Knowledge Catalog（Dataplex）に取り込む。取り込み先の entry group とステージング用バケットは常に作り、取り込みそのものは `enable_dbt_catalog_import` で切り替える。
+
+- 取り込みは `gcloud dataplex dbt metadata-jobs create` を `terraform_data` の `local-exec` で包んでいる（Terraform のリソースがないため）。gcloud 586.0.0 以降が必要
+- `manifest.json`・`catalog.json` が変わると、次の apply で取り込み直す
+- destroy 時は、取り込んだエントリを `gcloud dataplex entries delete` で消してから entry group を消す
+
+```bash
+# 1. dbt の成果物を作る（Fusion。; でつなぐのは、テストが落ちても catalog を書くため）
+cd ../dbt
+dbt source freshness; dbt build; dbt parse --write-catalog
+
+# 2. 取り込む
+cd ../terraform
+terraform apply -var enable_dbt_catalog_import=true
+```
+
+確認: コンソールの Knowledge Catalog で、entry group `dbt-metadata-ingestion` に dbt のモデル・semantic model・指標が出ていること。
 
 ## クリーンアップ
 

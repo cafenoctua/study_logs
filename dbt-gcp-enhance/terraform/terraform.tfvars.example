@@ -15,3 +15,8 @@ budget_currency = "JPY"
 # Enterprise 予約（GQL 用）。計測する期間だけ true にし、終わったら false で apply する
 enable_enterprise_reservation = false
 reservation_max_slots         = 50
+
+# Knowledge Catalog への dbt メタデータの取り込み。dbt build と dbt parse --write-catalog の後に true にする
+enable_dbt_catalog_import = false
+# catalog_location        = "us"
+# dbt_artifacts_path      = "../dbt/target"

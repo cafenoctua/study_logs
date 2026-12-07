@@ -27,3 +27,13 @@ output "reservation_id" {
   description = "Enterprise 予約の ID（enable_enterprise_reservation = false のときは null）"
   value       = one(google_bigquery_reservation.enterprise[*].id)
 }
+
+output "catalog_entry_group" {
+  description = "dbt メタデータの取り込み先の entry group"
+  value       = google_dataplex_entry_group.dbt.id
+}
+
+output "catalog_staging_bucket" {
+  description = "dbt メタデータ取り込みのステージング用バケット"
+  value       = google_storage_bucket.dbt_catalog_staging.name
+}
