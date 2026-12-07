@@ -1,4 +1,5 @@
 //! BigQuery Graph / Measures をローカルで静的解析するスパイク。
+pub mod feature_selfcheck;
 pub mod graph_expand;
 pub mod graph_model;
 
@@ -25,7 +26,9 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// テーブル定義を読み込む。起動時の自己診断も兼ね、エンジンで measure DDL を有効化できなければ止める。
     pub fn from_json_file(path: &Path) -> anyhow::Result<Self> {
+        feature_selfcheck::measure_ddl_feature()?;
         Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
     }
 
@@ -60,14 +63,6 @@ pub struct Verdict {
     pub error: Option<String>,
     pub schema: Option<Vec<Column>>,
 }
-
-/// BigQuery Graph / Measures に必要だが、GoogleSQL の「リリース済み最大セット」に入っていない機能。
-/// 値はエンジン（googlesql-wasm v0.4.0 / native-ffi-v0.1.3）内部の LanguageFeature の wire 値。
-/// 注意: 上流の options.proto では FEATURE_SQL_GRAPH_MEASURE_DDL = 14125 だが、同梱エンジンでは
-/// 14126 で効く（14100..14140 を 1 つずつ有効化して実測。googlesql-wasm v0.4.0 の生成バインディングでも FeatureSqlGraphMeasureDdl = 14126）。エンジン更新で変わりうる。
-const EXTRA_LANGUAGE_FEATURES: &[i32] = &[
-    14126, // FEATURE_SQL_GRAPH_MEASURE_DDL（同梱エンジンでの実測値）
-];
 
 pub fn check(sql: &str, catalog: &Catalog) -> Verdict {
     let result = (|| -> Result<Vec<Column>, LocalError> {
@@ -192,7 +187,16 @@ fn collect_column_refs<'a>(node: &'a googlesql::AstNode, out: &mut Vec<&'a googl
 }
 
 /// check 内部のエラー（BigQuery 形式に整形済みのメッセージ）
+#[derive(Debug)]
 struct LocalError(String);
+
+impl std::fmt::Display for LocalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for LocalError {}
 
 impl From<googlesql::Error> for LocalError {
     fn from(e: googlesql::Error) -> Self {
@@ -200,11 +204,18 @@ impl From<googlesql::Error> for LocalError {
     }
 }
 
-/// BigQuery に合わせた設定の GoogleSQL エンジン
-fn new_module() -> Result<googlesql::Module, googlesql::Error> {
+/// BigQuery に合わせた設定の GoogleSQL エンジン。measure DDL の機能 ID は起動時の自己診断で決めた値を使う。
+fn new_module() -> Result<googlesql::Module, LocalError> {
+    let feature = feature_selfcheck::measure_ddl_feature().map_err(|e| LocalError(e.to_string()))?;
+    Ok(new_module_with(&[feature])?)
+}
+
+/// BigQuery に合わせた設定の GoogleSQL エンジン。`extra_features` は最大セット外で追加有効化する
+/// `LanguageFeature` の wire 値（BigQuery Graph / Measures 用。feature_selfcheck 参照）。
+pub(crate) fn new_module_with(extra_features: &[i32]) -> Result<googlesql::Module, googlesql::Error> {
     let mut module = googlesql::Module::new()?;
     module.set_product_mode(googlesql::ProductMode::External);
-    module.enable_additional_language_features_raw(EXTRA_LANGUAGE_FEATURES);
+    module.enable_additional_language_features_raw(extra_features);
     // GRAPH_TABLE は reservable keyword。予約しないと関数呼び出しとして読まれ MATCH で構文エラーになる
     module.reserve_all_reservable_keywords(true);
     Ok(module)
