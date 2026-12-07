@@ -79,7 +79,33 @@ uv run dbt-gcp-eval score-human --project <PROJECT_ID>
 uv run pytest
 ```
 
-BigQuery は `Warehouse` の interface の後ろに隠してあり、テストでは偽物（`tests/fakes.py`）を使う。Google Cloud には接続しない。
+BigQuery は `Warehouse`、Conversational Analytics API は `ChatClient` の interface の後ろに隠してあり、テストでは偽物を使う。Google Cloud には接続しない。
+
+## Gemini の試行（U6 notes#136）
+
+Conversational Analytics API（`geminidataanalytics.googleapis.com`）の stateless chat に、構成ごとの公開層を inline context で渡して問いを解かせる。
+保存型のエージェントは作らない。応答の `generated_sql` を上の採点に渡し、`eval.attempts` に `answerer = gemini` で書く。
+
+```sh
+# リクエストを組んで out/dry-run/ に書くだけ（認証も API も使わない）
+uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> --dry-run
+
+# 構成 × 問い × 段階 × 試行を回す（eval.attempts にある試行は飛ばす）
+uv run dbt-gcp-eval gemini-run --project <PROJECT_ID>
+
+# 1構成 × 1問 × 1回だけ
+uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> --config C1 --question K1 --stage a --trials 1
+```
+
+- 設定は `harness.yaml`（構成ごとの公開層・段階・試行の数・回す問い・モデル）、問いの文は `specs/prompts_ja.yaml`
+- 公開層: C0 は Mart だけ、C1・C3・C4 は Mart と Graph、C2 は Graph と履歴 view。テーブル名は dbt のモデルができたら埋める（今は空で、空の構成は回さない）
+- 段階: (a) は何も足さない。(b) は persist_docs で BigQuery に書いた description に任せる（`descriptions: bigquery`）。dbt の `manifest.json` の description を inline の `Schema` / `Field` で渡すこともできる（`descriptions: dbt_manifest`）
+- 生の応答（リクエスト・応答のメッセージ・エラー）は `out/<run_id>/<構成>/<問い>/<段階>_<試行>.json` に保存する（git に入れない）。`eval.attempts.source_path` から辿れる
+- 応答に `generated_sql` が複数あるときは最後のものを採点する。SQL がない応答は不正解（`SQL がない`）として記録する
+- API の呼び出しが失敗した試行は記録しない（次の実行でやり直される）
+- 呼び出しは `sa-eval`（`roles/geminidataanalytics.dataAgentStatelessUser`）を ADC で impersonate して行う
+
+注意: 段階 (a) の前に persist_docs が効いていると、API が BigQuery の description を読んでしまい (a) と (b) の差が出ない可能性がある。(a) は persist_docs を流す前に回すか、description が入っていないことを確かめてから回す。
 
 ## ファイル
 
@@ -89,7 +115,10 @@ BigQuery は `Warehouse` の interface の後ろに隠してあり、テスト�
 | `src/dbt_gcp_eval/sql_metrics.py` | JOIN 数・行数・CTE 数 |
 | `src/dbt_gcp_eval/warehouse.py` | BigQuery の interface と本物の実装 |
 | `src/dbt_gcp_eval/scoring.py` | 1回の回答を採点して `eval.attempts` の1行にする |
-| `src/dbt_gcp_eval/cli.py` | CLI（`init` / `score` / `score-human`） |
+| `src/dbt_gcp_eval/cli.py` | CLI（`init` / `score` / `score-human` / `gemini-run`） |
+| `src/dbt_gcp_eval/gemini.py` | Conversational Analytics API のリクエストの組み立て・呼び出し・ループ |
 | `specs/questions.yaml` | 問いごとの照合の決めごと |
+| `specs/prompts_ja.yaml` | 問いの文（日本語）と結果の列 |
+| `harness.yaml` | Gemini の試行の設定 |
 | `ddl/attempts.sql` | `eval.attempts` の DDL |
 | `answers/human/` | 人の回答 SQL |

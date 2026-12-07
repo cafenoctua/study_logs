@@ -3,6 +3,7 @@
     uv run dbt-gcp-eval init  --project P
     uv run dbt-gcp-eval score --project P --config C0 --question K1 --answerer human --sql-file answers/human/C0/K1.sql
     uv run dbt-gcp-eval score-human --project P [--config C0 ...] [--question K1 ...]
+    uv run dbt-gcp-eval gemini-run --project P [--config C1 ...] [--question K1 ...] [--stage a] [--trials 1] [--dry-run]
 """
 
 from __future__ import annotations
@@ -22,12 +23,19 @@ EVAL_DIR = Path(__file__).resolve().parents[2]
 HUMAN_ANSWERS_DIR = EVAL_DIR / "answers" / "human"
 
 WarehouseFactory = Callable[[argparse.Namespace], Warehouse]
+ChatClientFactory = Callable[[argparse.Namespace, "HarnessConfig"], "ChatClient"]
 
 
 def bigquery_factory(args: argparse.Namespace) -> Warehouse:
     from .warehouse import BigQueryWarehouse
 
     return BigQueryWarehouse(args.project, location=args.location, maximum_bytes_billed=args.max_bytes_billed)
+
+
+def gemini_factory(args: argparse.Namespace, harness) -> "ChatClient":
+    from .gemini import GeminiChatClient
+
+    return GeminiChatClient(location=harness.location)
 
 
 def _add_common(p: argparse.ArgumentParser) -> None:
@@ -73,6 +81,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_human.add_argument("--question", nargs="*", type=str.upper, choices=QUESTION_IDS, default=None)
     p_human.add_argument("--trial", type=int, default=1)
     p_human.add_argument("--answers-dir", type=Path, default=HUMAN_ANSWERS_DIR)
+
+    from .gemini import DEFAULT_HARNESS_PATH, DEFAULT_OUT_DIR, DEFAULT_PROMPTS_PATH
+
+    p_gem = sub.add_parser("gemini-run", help="Conversational Analytics API で Gemini に解かせて採点する")
+    _add_common(p_gem)
+    p_gem.add_argument("--harness", type=Path, default=DEFAULT_HARNESS_PATH, help="試行の設定（YAML）")
+    p_gem.add_argument("--prompts", type=Path, default=DEFAULT_PROMPTS_PATH, help="問いの文（YAML）")
+    p_gem.add_argument("--config", nargs="*", choices=CONFIG_IDS, default=None, help="絞る構成（既定は harness の全部）")
+    p_gem.add_argument("--question", nargs="*", type=str.upper, choices=QUESTION_IDS, default=None)
+    p_gem.add_argument("--stage", nargs="*", choices=("a", "b"), default=None)
+    p_gem.add_argument("--trials", type=int, default=None, help="試行の数（既定は harness の trials）")
+    p_gem.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="生の応答の保存先（git に入れない）")
+    p_gem.add_argument("--dry-run", action="store_true", help="リクエストを組んで保存するだけ。API も BigQuery も呼ばない")
     return parser
 
 
@@ -106,11 +127,17 @@ def _report(row: dict, as_json: bool) -> None:
     )
 
 
-def main(argv: Sequence[str] | None = None, warehouse_factory: WarehouseFactory = bigquery_factory) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    warehouse_factory: WarehouseFactory = bigquery_factory,
+    chat_client_factory: ChatClientFactory = gemini_factory,
+) -> int:
     args = build_parser().parse_args(argv)
     if not args.project:
         print("--project か環境変数 PROJECT_ID を指定してください", file=sys.stderr)
         return 2
+    if args.command == "gemini-run":
+        return _gemini_run(args, warehouse_factory, chat_client_factory)
     scorer = Scorer(warehouse_factory(args), specs=load_specs(args.spec))
 
     if args.command == "init":
@@ -144,6 +171,41 @@ def main(argv: Sequence[str] | None = None, warehouse_factory: WarehouseFactory 
         row = scorer.score(attempt) if args.no_write else scorer.record(attempt)
         _report(row, args.json)
     return 0
+
+
+def _gemini_run(args, warehouse_factory: WarehouseFactory, chat_client_factory: ChatClientFactory) -> int:
+    from .gemini import build_request, load_harness, plan, request_to_dict, run_loop
+
+    harness = load_harness(args.harness, args.prompts)
+    if args.dry_run:
+        # 認証もネットワークも使わない。組んだリクエストを out/dry-run/ に書く
+        out = args.out_dir / "dry-run"
+        n = 0
+        for config, qid, stage, trial in plan(harness, args.config, args.question, args.stage, 1):
+            try:
+                req = build_request(harness, config, qid, stage, args.project)
+            except ValueError as e:
+                print(f"SKIP {config}/{qid}/{stage}: {e}", file=sys.stderr)
+                continue
+            path = out / config / qid / f"{stage}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(request_to_dict(req), ensure_ascii=False, indent=2), encoding="utf-8")
+            n += 1
+        print(f"{n} 件のリクエストを {out} に書きました（API は呼んでいない）")
+        return 0 if n else 1
+
+    scorer = Scorer(warehouse_factory(args), specs=load_specs(args.spec))
+    client = chat_client_factory(args, harness)
+    summary = run_loop(
+        harness, client, scorer, out_dir=args.out_dir,
+        configs=args.config, questions=args.question, stages=args.stage, trials=args.trials,
+    )
+    correct = sum(1 for r in summary.scored if r["correct"])
+    print(
+        f"採点 {len(summary.scored)} 件（正解 {correct}）、実施済みで飛ばした {len(summary.skipped)} 件、"
+        f"API の失敗 {len(summary.api_errors)} 件。生の応答: {args.out_dir / scorer.run_id}"
+    )
+    return 1 if summary.api_errors else 0
 
 
 if __name__ == "__main__":

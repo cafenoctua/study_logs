@@ -1,0 +1,66 @@
+# Gemini の試行の設定（U6 notes#136）
+# uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> で、構成 × 問い × 段階 × 試行を回す。
+# eval.attempts にある試行は飛ばす（何度流してもよい）。
+
+# Conversational Analytics API のロケーション（parent = projects/<PROJECT_ID>/locations/<location>）
+location: global
+
+# ChatRequest.model。LATEST_GA_MODEL = プレビューでない最新のモデル（試行の間でモデルを揃えるため）
+model: LATEST_GA_MODEL
+# ChatRequest.thinking_mode（FAST / THINKING）。null なら指定しない
+thinking_mode: null
+
+# Gemini が流す BigQuery ジョブ1本あたりの課金バイトの上限（Context.options.datasource.big_query_max_billed_bytes）
+max_billed_bytes: 10737418240   # 10 GiB
+timeout_s: 300
+
+trials: 3
+
+# 回す問い。会員が関係する G1・R1・R2 は、フェーズ B（CRM の投入と各構成の作り直し）のあとに足す
+questions: [K1, K2, G2, T1, T2]
+
+system_instruction: |-
+  あなたは EC サイトのデータを分析する BigQuery のアナリストです。
+  渡されたテーブルとプロパティグラフだけを使い、GoogleSQL のクエリ1本で答えてください。
+  結果の列名は、問いで指定された列名にしてください。
+
+# 問いの文の組み立て（{text} = specs/prompts_ja.yaml の text、{columns} = output_columns）
+prompt_template: |-
+  {text}
+
+  結果の列: {columns}
+
+# 構成ごとの公開層（運用モデルの「公開範囲」）。staging と Vault の内部テーブルは渡さない
+# テーブルは `dataset.table`、Graph は `dataset.graph`（プロジェクトは --project）
+# TODO: dbt のモデル（M1〜M10）ができたら名前を埋める
+configs:
+  C0:   # スター + 素の SQL（Graph なし）
+    tables: []          # c1_star の Mart（例: c1_star.fct_order_lines, c1_star.dim_product）
+    property_graphs: []
+  C1:   # スター + Measures
+    tables: []          # C0 と同じ c1_star の Mart
+    property_graphs: [] # 例: c1_star.<graph>
+  C2:   # Raw Vault の上に直接 Graph（Graph と履歴 view だけ）
+    tables: []          # c2_graph の履歴 view
+    property_graphs: [] # 例: c2_graph.<graph>
+  C3:   # Raw Vault → Information Mart + Measures + Graph
+    tables: []          # c3_mart の Mart
+    property_graphs: []
+  C4:   # 選択的 Vault → Mart + Measures + Graph
+    tables: []          # c4_mart の Mart
+    property_graphs: []
+
+# コンテキストの段階
+#   descriptions:
+#     none         … inline では何も足さない
+#     bigquery     … persist_docs で BigQuery に書いた description に任せる（inline では足さない）
+#     dbt_manifest … dbt の manifest.json の description を Schema / Field の description で渡す
+#   knowledge_catalog: 記録用（Knowledge Catalog への dbt の取り込みは dbt 側で行う。リクエストは変わらない）
+stages:
+  a:
+    descriptions: none
+    knowledge_catalog: false
+  b:
+    descriptions: bigquery   # 設計どおり persist_docs に任せる。inline でも渡すなら dbt_manifest にする
+    dbt_manifest: ../dbt/target/manifest.json
+    knowledge_catalog: true

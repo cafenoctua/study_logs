@@ -12,7 +12,7 @@ answers/human/<構成>/<問い>.sql
 - 構成のフォルダは、最初の回答を置くときに作る
 - 1ファイルに SELECT を1本。プロジェクト ID は `${PROJECT_ID}` と書く（採点時に置き換える）
 - 読んでよいのは、その構成の公開層（Mart と Graph。C2 は Graph と履歴 view）だけ。`src`・`truth`・staging・Vault は読まない
-- 列名は正解の列名にそろえる（`specs/questions.yaml` の `keys` と `values`。大文字小文字は問わない）
+- 問いの文は Gemini と同じ `specs/prompts_ja.yaml`。列名はそこの `output_columns` にそろえる（大文字小文字は問わない）
 - 人の回答は試行1回・段階 `n/a` として記録する
 
 採点:
