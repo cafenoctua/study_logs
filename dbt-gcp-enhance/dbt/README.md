@@ -73,8 +73,11 @@ Property Graph（BigQuery Graph と Measures）を dbt のモデルとして作�
 
 - config は `materialized='property_graph'` と `static_analysis='off'` の2つ
   - Fusion の静的解析は `CREATE PROPERTY GRAPH` の構文を知らない（baseline でも `NODE` で構文エラーの warning になる）ので、モデル単位でオフにする
+  - 付け忘れても baseline（既定）では warning が出るだけで compile は通る（試した）。strict では失敗するので必ず付ける
 - モデルの SQL 本体は、`CREATE PROPERTY GRAPH <name>` に続くグラフの定義そのもの
-  - `NODE TABLES (` で始め、必要なら `EDGE TABLES (` を続ける
+  - `NODE TABLES (` で始め、必要なら `EDGE TABLES (` を続ける（エッジがなければ省いてよい）
+  - 本体はそのまま包むだけ。先頭に SQL コメント行（`-- generated ...`）があってもよい
+  - `MEASURE(...)` を持つノードでは `PROPERTIES ARE ALL COLUMNS` と一緒に書けない（BigQuery の制約）。`PROPERTIES ( col, ..., MEASURE(SUM(x)) AS m )` と列を明示する
   - テーブルは `{{ ref('model') }}` で参照する（Graph も DAG と lineage に載る）
   - `ref()` は `` `project`.`dataset`.`table` `` に展開されるので、ノード・エッジには `AS <ラベル>` を付け、`REFERENCES` ではそのラベルを使う
 - 実行するのは `CREATE OR REPLACE PROPERTY GRAPH {{ this }} <本体>` だけ。テーブルのデータは作らない
