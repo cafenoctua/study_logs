@@ -1,0 +1,6 @@
+{
+  "case": "ddl_derived_measure_undefined",
+  "ok": false,
+  "error": "Unrecognized name: order_cnt; Did you mean order_id? at [8:39]",
+  "schema": null
+}

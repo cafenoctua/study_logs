@@ -1,0 +1,6 @@
+{
+  "case": "ddl_derived_measure_without_agg",
+  "ok": false,
+  "error": "MEASURE-typed arguments are only permitted in the AGG function at [8:29]",
+  "schema": null
+}

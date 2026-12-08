@@ -48,9 +48,9 @@ bq-graph-check check --catalog <catalog.json | schema_cache/> [--project <id>] [
 ### `compare`: dry run との突き合わせ表
 `cases/*.sql` をローカルで判定し、BigQuery dry run の golden（`cases/expected/`）と並べた表を出す。既定ではこのクレートの `catalog.json` と `cases/` を使う（`--catalog` / `--cases` で変更可）。
 
-golden を BigQuery で作り直す（任意。dataset `dbt_graph_verify` に `stg_orders` / `stg_customers` / `shop_graph` と、`scripts/setup_bq.sql` の検証用 graph（`ge_*`）が必要。dry run なので課金なし）:
+golden を BigQuery で作り直す（任意。dataset `dbt_graph_verify` に `stg_orders` / `stg_customers` / `shop_graph` と、`scripts/setup_bq.sql` の検証用 graph（`ge_*` / `dm_*`）が必要。dry run なので課金なし）:
 ```bash
-bq --project_id=<your-project> query --nouse_legacy_sql < scripts/setup_bq.sql   # 初回だけ。ge_* graph を作る
+bq --project_id=<your-project> query --nouse_legacy_sql < scripts/setup_bq.sql   # 初回だけ。ge_* / dm_* graph を作る
 BQ_PROJECT=<your-project> sh scripts/dryrun.sh
 ```
 golden のエラー文中の project ID は `<project>` に置き換えて保存する（どの project で作り直しても同じ golden になる）。
@@ -75,6 +75,25 @@ OSS の GoogleSQL と BigQuery 本体はずれうるので、`.github/workflows/
 | `expand_agg_non_measure` | `No matching signature for aggregate function AGG` を `agg(` の位置 `[3:3]` で返す | 拒否は同じ。文面と位置（引数の `[3:7]`）が違う（`#[ignore]`） |
 | `expand_two_roots` | `Graph must have at least one valid edge if there are multiple node tables` | 拒否と位置は同じ。文面は `exactly one root` |
 | `expand_in_degree2` | root が 2 つ（`start_node` を指定せよ）を先に報告する | 拒否と位置は同じ。入次数 2 を先に報告する |
+| `ddl_derived_measure_undefined_before_cycle` | measure の式を左から解決し、循環より先に出てくる未定義の名前（`Unrecognized name: no_such`）を報告する | 拒否は同じ。measure 間の循環を先に検査し、`Recursive dependencies detected ...` を報告する（`#[ignore]`） |
+
+## 派生 measure
+`MEASURE(SUM(amount) / AGG(order_count))` のように、measure の式の中で **同じ element** の別の measure を `AGG(<measure 名>)` で参照できる（BigQuery の dry run で確認。cafenoctua/notes#98）。後ろで定義した measure も、派生 measure を参照する派生 measure も書ける。
+
+| 書き方 | BigQuery（golden） |
+|---|---|
+| `AGG(<同じ element の measure>)` を含む measure（`ddl_derived_measure_ok`） | 受け付ける。型は参照先の型から決まる（`agg(total_amount) / agg(order_count)` は NUMERIC、`agg(order_count) / count(distinct customer_id)` は FLOAT64） |
+| 未定義の名前を AGG に渡す（`ddl_derived_measure_undefined`） | `Unrecognized name: order_cnt; Did you mean order_id?`（名前の位置） |
+| 自分自身を参照する（`ddl_derived_measure_self`） | `The column total_amount is recursive`（その measure の `MEASURE(` の位置） |
+| 循環する（`ddl_derived_measure_cycle`） | `Recursive dependencies detected when resolving column m1, which include objects (m1, m2, m3)`。宣言順に解決を始め、解決中の列を並べる。位置は循環を閉じた measure の `MEASURE(` |
+| AGG なしで measure を参照する（`ddl_derived_measure_without_agg`） | `MEASURE-typed arguments are only permitted in the AGG function`（参照の位置） |
+| 別の element の measure を参照する（`ddl_derived_measure_other_element`） | `Unrecognized name: total_amount` |
+| GRAPH_EXPAND で派生 measure を AGG で集計する（`expand_derived_measure_ok`）/ AGG なしで返す（`expand_derived_measure_without_agg`） | 通常の measure と同じ（型は導出した型、AGG なしは `Returning expressions of type MEASURE is not allowed`） |
+
+ローカルの実装は `src/derived_measure.rs`。measure 間の依存を AST から読んで循環と AGG なしの参照を検査し、参照先の型を依存順に求める。そのうえで `agg(` を同じ文字数の `max(` に置き換え、参照先の measure を中身の型の仮想列として element table に足して GoogleSQL に解析させる（エラー位置は元 DDL のまま）。制約:
+- 参照先の measure の型が MAX を取れない型（ARRAY / STRUCT など。例: `ARRAY_AGG` の measure）だと、派生 measure の型を導出できない
+- 派生 measure を読む列の `lineage()` は未対応
+- 参照先の measure と同じ名前の列が element table にあると、仮想列を足さずにその列の型で解析してしまう
 
 ## カタログ（テーブル定義）
 2 つの形式を読める。
@@ -114,11 +133,12 @@ BQ_SCHEMA_DIR=schema_cache cargo test --test catalog_input all_cases_match_golde
 | `src/feature_selfcheck.rs` | 起動時の自己診断。measure DDL 用の言語機能 ID を候補から決める |
 | `src/graph_model.rs` | `CREATE PROPERTY GRAPH` の AST から graph のモデルを作る |
 | `src/graph_expand.rs` | GRAPH_EXPAND のスキーマ導出、文字数を保つ書き換え、AGG / measure の規則チェック |
+| `src/derived_measure.rs` | 派生 measure（AGG で別の measure を参照する measure）の依存の検査（循環・AGG なしの参照）と型の導出 |
 | `src/main.rs` | CLI の引数解析（clap） |
 | `src/cli.rs` | `check`（判定・出力・exit code）と `compare`（dry run との突き合わせ表） |
 | `cases/` | 判定対象の SQL と golden（`expected/`） |
 | `scripts/dryrun.sh` | cases を BigQuery の dry run に流して golden を作る |
-| `scripts/setup_bq.sql` | GRAPH_EXPAND の入力制約を dry run で確かめるための検証用 graph（`ge_*`）の DDL |
+| `scripts/setup_bq.sql` | dry run で確かめるための検証用 graph の DDL（GRAPH_EXPAND の入力制約の `ge_*`、派生 measure の `dm_*`） |
 | `scripts/fetch_schema.sh` | dataset のスキーマを `bq show --schema` でキャッシュする |
 | `tests/fixtures/` | 手書きの bq 形式スキーマ（`bq_schema/` は catalog.json と同じ内容、`bq_schema_nested/` は STRUCT / ARRAY / RANGE など） |
 | `catalog.json` | テーブル定義（手書き）。`project` は GRAPH_NODE などの型表示に入る（省略可）。golden の `<project>` はテスト時にこの値へ戻して照合する |
