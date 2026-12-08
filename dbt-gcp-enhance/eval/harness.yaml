@@ -71,6 +71,6 @@ knowledge_catalog:
   dbt_entry_group:      # dbt のメタデータの取り込み先。kc_off ではエントリが0件、kc_on では1件以上
     location: us
     id: dbt-metadata-ingestion
-  glossary:             # 業務用語集。kc_off ではない、kc_on ではある
-    location: us
+  glossary:             # 業務用語集。kc_off ではない、kc_on ではある（terraform の business_glossary_location / _id に合わせる）
+    location: global
     id: dbt-gcp-business

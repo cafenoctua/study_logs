@@ -31,7 +31,7 @@ class KcSettings:
     """harness.yaml の knowledge_catalog。"""
 
     dbt_entry_group: ResourceRef = field(default_factory=lambda: ResourceRef("us", "dbt-metadata-ingestion"))
-    glossary: ResourceRef = field(default_factory=lambda: ResourceRef("us", "dbt-gcp-business"))
+    glossary: ResourceRef = field(default_factory=lambda: ResourceRef("global", "dbt-gcp-business"))
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "KcSettings":
