@@ -22,6 +22,7 @@ locals {
     "iamcredentials.googleapis.com",
     "cloudresourcemanager.googleapis.com",
     "billingbudgets.googleapis.com",
+    "storage.googleapis.com",
   ])
 }
 

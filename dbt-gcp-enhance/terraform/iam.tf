@@ -22,6 +22,11 @@ locals {
     "dbt-jobUser"                 = { sa = "dbt", role = "roles/bigquery.jobUser" }
     "eval-jobUser"                = { sa = "eval", role = "roles/bigquery.jobUser" }
     "eval-dataAgentStatelessUser" = { sa = "eval", role = "roles/geminidataanalytics.dataAgentStatelessUser" }
+    # 構成ごとのデータエージェントを作り（agents-sync）、chat で呼ぶ
+    "eval-dataAgentCreator" = { sa = "eval", role = "roles/geminidataanalytics.dataAgentCreator" }
+    "eval-dataAgentUser"    = { sa = "eval", role = "roles/geminidataanalytics.dataAgentUser" }
+    # 試行の前に Knowledge Catalog の状態（dbt の取り込みエントリ・用語集の有無）を読む
+    "eval-catalogViewer" = { sa = "eval", role = "roles/dataplex.catalogViewer" }
   }
 
   dataset_roles = merge(
