@@ -131,7 +131,7 @@ pub fn rewrite(sql: &str, root: &AstNode, graphs: &[GraphModel]) -> Result<Optio
             .collect()
     };
     let (measures, expanded) = (all_cols(true), all_cols(false));
-    check_measure_usage(sql, root, &measures, &expanded, &mut edits)?;
+    check_measure_usage(sql, root, 0, &measures, &expanded, &mut edits)?;
 
     edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
     let mut out = sql.to_string();
@@ -143,9 +143,12 @@ pub fn rewrite(sql: &str, root: &AstNode, graphs: &[GraphModel]) -> Result<Optio
 }
 
 /// measure 列は AGG の引数としてだけ参照できる。AGG の関数名は max に置き換える。
+/// `select_start` は node を囲む直近の SELECT の開始位置。BigQuery は AGG なしの measure 参照を
+/// 列の位置ではなく SELECT 文の先頭（golden `expand_measure_without_agg` では [1:1]）で報告する。
 fn check_measure_usage(
     sql: &str,
     node: &AstNode,
+    select_start: usize,
     measures: &HashSet<String>,
     expanded: &HashSet<String>,
     edits: &mut Vec<(Range<usize>, String)>,
@@ -171,14 +174,18 @@ fn check_measure_usage(
     if node.kind() == "ASTPathExpression" && path_last(sql, node).is_some_and(|c| measures.contains(&c)) {
         return Err(SqlError {
             message: "Returning expressions of type MEASURE is not allowed. Use AGG to aggregate MEASURE types.".into(),
-            offset: node.byte_range().map_or(0, |r| r.start),
+            offset: select_start,
         });
     }
+    let select_start = match node.kind() {
+        "ASTSelect" => node.byte_range().map_or(select_start, |r| r.start),
+        _ => select_start,
+    };
     let children = node.children();
     // 関数呼び出しの先頭の子は関数名なので列参照として扱わない
     let skip = usize::from(node.kind() == "ASTFunctionCall");
     for child in &children[skip.min(children.len())..] {
-        check_measure_usage(sql, child, measures, expanded, edits)?;
+        check_measure_usage(sql, child, select_start, measures, expanded, edits)?;
     }
     Ok(())
 }

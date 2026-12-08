@@ -33,7 +33,7 @@ BQ_PROJECT=<your-project> sh scripts/dryrun.sh
 | `src/graph_expand.rs` | GRAPH_EXPAND のスキーマ導出、文字数を保つ書き換え、AGG / measure の規則チェック |
 | `src/main.rs` | dry run との突き合わせ表を出す CLI |
 | `cases/` | 判定対象の SQL と golden（`expected/`） |
-| `catalog.json` | テーブル定義 |
+| `catalog.json` | テーブル定義。`project` は golden を作った BigQuery の project（GRAPH_NODE などの型表示に入る。省略可） |
 | `vendor/googlesql/` | パッチ済みの googlesql crate（変更箇所に `[bq-graph-check patch]`） |
 
 ## エンジン更新時の手順
