@@ -1,0 +1,6 @@
+{
+  "case": "ddl_derived_measure_cycle",
+  "ok": false,
+  "error": "Recursive dependencies detected when resolving column m1, which include objects (m1, m2, m3) at [9:7]",
+  "schema": null
+}

@@ -1,5 +1,6 @@
 //! BigQuery Graph / Measures をローカルで静的解析するスパイク。
 pub mod catalog_input;
+pub mod derived_measure;
 pub mod feature_selfcheck;
 pub mod graph_expand;
 pub mod graph_model;
@@ -52,7 +53,26 @@ impl Catalog {
                 _ => anyhow::bail!(v.error.unwrap_or_else(|| "no output column".into())),
             }
         };
-        let model = graph_model::from_ddl(ddl, parsed.root(), &type_of)?;
+        // 派生 measure（AGG で別の measure を参照する）の式はそのままでは型付けできないので、依存順に導出した型を使う
+        let derived = prepare_derived_measures(ddl, parsed.root(), self)
+            .map_err(|e| anyhow::anyhow!("{} at {}", e.message, graph_expand::location(ddl, e.offset)))?;
+        let measure_types = derived.map(|d| d.measure_types).unwrap_or_default();
+        let type_of = |dataset: &str, table: &str, expr: &str| -> anyhow::Result<String> {
+            match measure_types.iter().find(|m| m.dataset == dataset && m.table == table && m.expr_sql == expr) {
+                Some(m) => Ok(m.ty.clone()),
+                None => type_of(dataset, table, expr),
+            }
+        };
+        let mut model = graph_model::from_ddl(ddl, parsed.root(), &type_of)?;
+        // 同じ table・同じ式の派生 measure が複数の element にあっても、element と名前で型を確定させる
+        for element in model.nodes.iter_mut().chain(model.edges.iter_mut().map(|e| &mut e.element)) {
+            for p in element.properties.iter_mut().filter(|p| p.measure_type.is_some()) {
+                if let Some(m) = measure_types.iter().find(|m| m.element == element.alias && m.name == p.name) {
+                    p.ty = m.ty.clone();
+                    p.measure_type = Some(m.ty.clone());
+                }
+            }
+        }
         self.graphs.retain(|g| !(g.dataset == model.dataset && g.name == model.name));
         self.graphs.push(model);
         Ok(())
@@ -103,12 +123,25 @@ pub fn is_graph_ddl(sql: &str) -> bool {
 pub fn check(sql: &str, catalog: &Catalog) -> Verdict {
     let result = (|| -> Result<Vec<Column>, LocalError> {
         let mut module = new_module()?;
-        let mut gcat = to_googlesql_catalog(catalog);
         // GRAPH_EXPAND は自前で展開する（構文エラーなどで parse できない場合は analyzer にそのまま任せる）
         let mut analyzed_sql = sql.to_string();
         // 注意: 同じ Module で parse_statement を先に呼ぶと、追加した言語機能（measure DDL）が
         // その後の analysis に効かなかった（原因は未調査）。スパイクでは parse 用に別インスタンスを使って回避。
-        if let Ok(parsed) = new_module()?.parse_statement(sql) {
+        let parsed = new_module()?.parse_statement(sql).ok();
+        // 派生 measure を含む graph DDL は、measure の参照を仮想列に置き換えて解析する
+        let derived = match parsed.as_ref().filter(|p| p.root().kind() == "ASTCreatePropertyGraphStatement") {
+            Some(p) => prepare_derived_measures(sql, p.root(), catalog)
+                .map_err(|e| LocalError(format!("{} at {}", e.message, graph_expand::location(sql, e.offset))))?,
+            None => None,
+        };
+        let mut gcat = match &derived {
+            Some(d) => {
+                analyzed_sql = d.sql.clone();
+                to_googlesql_catalog(&d.catalog_for_analysis(catalog))
+            }
+            None => to_googlesql_catalog(catalog),
+        };
+        if let Some(parsed) = &parsed {
             match graph_expand::rewrite(sql, parsed.root(), &catalog.graphs) {
                 Ok(Some(rw)) => {
                     gcat.tables.extend(rw.tables.iter().map(|(name, _, _, cols)| googlesql::TableDef {
@@ -133,6 +166,23 @@ pub fn check(sql: &str, catalog: &Catalog) -> Verdict {
         Ok(schema) => Verdict { ok: true, error: None, schema: (!schema.is_empty()).then_some(schema) },
         Err(LocalError(message)) => Verdict { ok: false, error: Some(message), schema: None },
     }
+}
+
+/// 派生 measure の検査と型の導出（`derived_measure::prepare`）。式の型は element table に仮想列を足して `SELECT <式>` で求める
+fn prepare_derived_measures(
+    sql: &str,
+    root: &googlesql::AstNode,
+    catalog: &Catalog,
+) -> Result<Option<derived_measure::Prepared>, graph_expand::SqlError> {
+    let type_with = |dataset: &str, table: &str, extra: &[Column], expr: &str| -> anyhow::Result<String> {
+        let extra: Vec<_> = extra.iter().map(|c| (dataset.to_string(), table.to_string(), c.clone())).collect();
+        let v = check(&format!("select {expr} from {dataset}.{table}"), &derived_measure::with_columns(catalog, &extra));
+        match v.schema.and_then(|s| s.into_iter().next()) {
+            Some(col) if v.ok => Ok(col.ty),
+            _ => anyhow::bail!(v.error.unwrap_or_else(|| "no output column".into())),
+        }
+    };
+    derived_measure::prepare(sql, root, catalog, &type_with)
 }
 
 /// 出力列 -> （graph のプロパティ経由で）元テーブルの列

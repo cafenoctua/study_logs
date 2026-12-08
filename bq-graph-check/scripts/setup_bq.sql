@@ -51,3 +51,29 @@ edge tables (
     source key (customer_id) references CustB (customer_id)
     destination key (customer_id) references Hub (customer_id) no properties
 );
+
+-- 派生 measure（AGG で同じ element の measure を参照する measure）。cafenoctua/notes#98
+-- 後ろで定義した measure も参照でき、派生 measure を参照する派生 measure も書ける
+create property graph if not exists dbt_graph_verify.dm_shop_graph
+node tables (
+  dbt_graph_verify.stg_orders as Orders
+    key (order_id)
+    properties (
+      order_id, customer_id, amount,
+      measure(agg(total_amount) / agg(order_count)) as avg_amount,
+      measure(sum(amount)) as total_amount,
+      measure(count(order_id)) as order_count,
+      measure(agg(order_count) / count(distinct customer_id)) as orders_per_customer,
+      measure(agg(avg_amount) * 2) as double_avg_amount
+    ),
+  dbt_graph_verify.stg_customers as Customer
+    key (customer_id)
+    properties (customer_id, customer_name)
+)
+edge tables (
+  dbt_graph_verify.stg_orders as OrderToCustomer
+    key (order_id)
+    source key (order_id) references Orders (order_id)
+    destination key (customer_id) references Customer (customer_id)
+    no properties
+);

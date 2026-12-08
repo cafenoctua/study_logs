@@ -1,0 +1,6 @@
+{
+  "case": "ddl_derived_measure_undefined_before_cycle",
+  "ok": false,
+  "error": "Unrecognized name: no_such at [7:19]",
+  "schema": null
+}

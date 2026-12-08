@@ -1,0 +1,6 @@
+{
+  "case": "ddl_derived_measure_other_element",
+  "ok": false,
+  "error": "Unrecognized name: total_amount at [8:42]",
+  "schema": null
+}

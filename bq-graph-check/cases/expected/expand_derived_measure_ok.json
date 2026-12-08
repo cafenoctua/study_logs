@@ -1,0 +1,23 @@
+{
+  "case": "expand_derived_measure_ok",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "customer_name",
+      "type": "STRING"
+    },
+    {
+      "name": "avg_amount",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "orders_per_customer",
+      "type": "FLOAT"
+    },
+    {
+      "name": "double_avg_amount",
+      "type": "NUMERIC"
+    }
+  ]
+}

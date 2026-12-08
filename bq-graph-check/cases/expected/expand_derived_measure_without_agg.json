@@ -1,0 +1,6 @@
+{
+  "case": "expand_derived_measure_without_agg",
+  "ok": false,
+  "error": "Returning expressions of type MEASURE is not allowed. Use AGG to aggregate MEASURE types. at [1:1]",
+  "schema": null
+}
