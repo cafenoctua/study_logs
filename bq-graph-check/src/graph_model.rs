@@ -23,7 +23,20 @@ pub struct Element {
     pub dataset: String,
     pub table: String,
     pub key: Vec<String>,
+    /// element table が公開するプロパティ（全ラベルの和集合。同名は 1 つにまとめ、宣言順）
     pub properties: Vec<Property>,
+    /// ラベルと、それぞれが公開するプロパティ名（`LABEL x PROPERTIES (...)` / `DEFAULT LABEL`）
+    pub labels: Vec<Label>,
+    /// KEY 列の型（`key` と同じ順）
+    pub key_types: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Label {
+    /// ラベル名（`DEFAULT LABEL` や LABEL 句なしなら element の別名）
+    pub name: String,
+    /// このラベルが公開するプロパティ名（`Element::properties` の名前）
+    pub properties: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,9 +128,39 @@ fn element(
         .unwrap_or(&table)
         .to_string();
     let key = children.iter().find(|c| c.kind() == "ASTColumnList").map(|l| identifiers(sql, l)).unwrap_or_default();
-    let mut properties = Vec::new();
-    collect_properties(sql, node, &|expr: &str| type_of(&dataset, &table, expr), &mut properties)?;
-    Ok(Element { alias, dataset, table, key, properties })
+    let key_types = key.iter().map(|k| type_of(&dataset, &table, k)).collect::<anyhow::Result<Vec<_>>>()?;
+    let expr_type = |expr: &str| type_of(&dataset, &table, expr);
+    let mut properties: Vec<Property> = Vec::new();
+    let mut labels = Vec::new();
+    let label_clauses: Vec<&AstNode> = children
+        .iter()
+        .filter(|c| c.kind() == "ASTGraphElementLabelAndPropertiesList")
+        .flat_map(|l| l.children())
+        .collect();
+    for clause in &label_clauses {
+        // 先頭の子が識別子なら `LABEL x`、なければ `DEFAULT LABEL`（または LABEL 句なしの PROPERTIES）
+        let name = clause
+            .children()
+            .first()
+            .filter(|c| c.kind() == "ASTIdentifier")
+            .and_then(|i| i.text(sql))
+            .unwrap_or(&alias)
+            .to_string();
+        let mut label_properties = Vec::new();
+        collect_properties(sql, clause, &expr_type, &mut label_properties)?;
+        let names = label_properties.iter().map(|p| p.name.clone()).collect();
+        // 同名プロパティの定義は element 内で 1 つ（DDL の解析で検証済み）なので、最初のものを残す
+        for p in label_properties {
+            if !properties.iter().any(|q| q.name.eq_ignore_ascii_case(&p.name)) {
+                properties.push(p);
+            }
+        }
+        labels.push(Label { name, properties: names });
+    }
+    if label_clauses.is_empty() {
+        labels.push(Label { name: alias.clone(), properties: vec![] });
+    }
+    Ok(Element { alias, dataset, table, key, properties, labels, key_types })
 }
 
 fn collect_properties(

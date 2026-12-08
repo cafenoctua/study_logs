@@ -1,0 +1,15 @@
+{
+  "case": "match_label_shared",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "amount",
+      "type": "NUMERIC"
+    }
+  ]
+}

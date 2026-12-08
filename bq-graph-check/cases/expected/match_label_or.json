@@ -1,0 +1,11 @@
+{
+  "case": "match_label_or",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "name",
+      "type": "STRING"
+    }
+  ]
+}

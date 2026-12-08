@@ -1,0 +1,6 @@
+{
+  "case": "match_label_alias_not_label",
+  "ok": false,
+  "error": "Label Orders not found in property graph lb_shop at [4:12]",
+  "schema": null
+}

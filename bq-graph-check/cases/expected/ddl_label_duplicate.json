@@ -1,0 +1,6 @@
+{
+  "case": "ddl_label_duplicate",
+  "ok": false,
+  "error": "Duplicate label name 'Orders' in the same element table 'Orders' at [3:3]",
+  "schema": null
+}

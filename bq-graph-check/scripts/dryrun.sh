@@ -1,7 +1,7 @@
 #!/bin/sh
 # cases/*.sql を BigQuery の dry run に流し、cases/expected/<name>.json（golden）を作る。
 # 前提: BQ_PROJECT を指定し、gcloud で認証済み、dataset dbt_graph_verify に stg_* / shop_graph と
-#       scripts/setup_bq.sql の graph（ge_*）が存在すること。
+#       scripts/setup_bq.sql の graph（ge_* / lb_*）が存在すること。
 # golden は project に依存しないよう、エラー文中の project ID を <project> に置き換える。
 set -eu
 cd "$(dirname "$0")/.."

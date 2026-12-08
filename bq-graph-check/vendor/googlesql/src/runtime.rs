@@ -101,6 +101,9 @@ pub struct Module {
     /// [bq-graph-check patch] 組み立て中の property graph で宣言済みのプロパティ（名前 -> 宣言 handle）。
     /// 同名プロパティを element 間で共有しないと AddPropertyDeclaration が重複で trap する。
     pub(crate) graph_property_declarations: std::collections::HashMap<String, u64>,
+    /// [bq-graph-check patch] 組み立て中の property graph で作成済みのラベル（小文字の名前 -> label handle）。
+    /// 複数の element table が同じラベルを持つとき、graph に同名ラベルを二重登録しないよう共有する。
+    pub(crate) graph_labels: std::collections::HashMap<String, u64>,
     /// The `ProductMode` wire value (INTERNAL by default) applied when
     /// [`Module::language_options`] (re)builds its handle, and used to render
     /// resolved type names. Set by
@@ -310,6 +313,7 @@ impl Module {
             extra_enabled_language_features: Vec::new(),
             reserve_all_reservable_keywords: false,
             graph_property_declarations: std::collections::HashMap::new(),
+            graph_labels: std::collections::HashMap::new(),
             product_mode: PRODUCT_MODE_INTERNAL,
             scratch: Vec::new(),
             req_scratch_ptr: 0,

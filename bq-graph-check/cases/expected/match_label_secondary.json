@@ -1,0 +1,19 @@
+{
+  "case": "match_label_secondary",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "amount",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "paid",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "name",
+      "type": "STRING"
+    }
+  ]
+}

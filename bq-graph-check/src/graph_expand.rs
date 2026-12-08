@@ -6,9 +6,9 @@
 //! 4. 「measure 列は AGG の中でしか参照できない」ルールを元 SQL の AST で検査する
 //!
 //! 置き換えは文字数を保つので、GoogleSQL が返すエラー位置は元 SQL の位置のまま使える。
-use crate::graph_model::GraphModel;
+use crate::graph_model::{Edge, Element, GraphModel, Property};
 use googlesql::AstNode;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,44 +41,53 @@ pub fn expand_schema(g: &GraphModel) -> anyhow::Result<Vec<ExpandColumn>> {
     let roots: Vec<&str> = in_degree.iter().filter(|(_, d)| **d == 0).map(|(n, _)| *n).collect();
     anyhow::ensure!(roots.len() == 1, "GRAPH_EXPAND requires exactly one root node (in-degree 0), found {roots:?}");
 
-    // root から edge（source -> destination）をたどる。入次数 1 以下 + 到達チェックで循環も弾ける
-    let mut order = Vec::new();
-    let mut stack = vec![roots[0]];
+    // root から edge（source -> destination）を幅優先でたどる（BigQuery の列順。golden `expand_bfs_order`）。
+    // 入次数 1 以下 + 到達チェックで循環も弾ける。各 node は、そこへ入る edge と組にして並べる
+    let mut order: Vec<(&str, Option<&Edge>)> = Vec::new();
+    let mut queue = VecDeque::from([(roots[0], None)]);
     let mut seen = HashSet::new();
-    while let Some(n) = stack.pop() {
+    while let Some((n, via)) = queue.pop_front() {
         if !seen.insert(n) {
             anyhow::bail!("GRAPH_EXPAND requires an acyclic graph (cycle through {n})");
         }
-        order.push(n);
-        for e in g.edges.iter().filter(|e| e.source.node_alias == n).rev() {
-            stack.push(e.destination.node_alias.as_str());
+        order.push((n, via));
+        for e in g.edges.iter().filter(|e| e.source.node_alias == n) {
+            queue.push_back((e.destination.node_alias.as_str(), Some(e)));
         }
     }
     let unreachable: Vec<&str> = g.nodes.iter().map(|n| n.alias.as_str()).filter(|n| !seen.contains(n)).collect();
     anyhow::ensure!(unreachable.is_empty(), "GRAPH_EXPAND requires every node to be reachable from the root, unreachable: {unreachable:?}");
 
     let mut columns = Vec::new();
-    for alias in order {
-        let node = g.nodes.iter().find(|n| n.alias == alias).expect("node in graph");
-        columns.extend(node.properties.iter().map(|p| ExpandColumn {
-            name: format!("{}_{}", node.alias, p.name),
-            ty: p.ty.clone(),
-            measure: p.measure_type.is_some(),
-            element: node.alias.clone(),
-            property: p.name.clone(),
-        }));
-    }
-    // プロパティを持つ edge は自身の列を出す（NO PROPERTIES の edge は node に inline され出力されない）
-    for e in &g.edges {
-        columns.extend(e.element.properties.iter().map(|p| ExpandColumn {
-            name: format!("{}_{}", e.element.alias, p.name),
-            ty: p.ty.clone(),
-            measure: p.measure_type.is_some(),
-            element: e.element.alias.clone(),
-            property: p.name.clone(),
-        }));
+    for (alias, via) in order {
+        // プロパティを持つ edge は、行き先の node の直前に自身の列を出す（NO PROPERTIES の edge は出力されない）
+        if let Some(e) = via.filter(|e| !e.element.properties.is_empty()) {
+            columns.extend(element_columns(&e.element));
+        }
+        columns.extend(element_columns(g.nodes.iter().find(|n| n.alias == alias).expect("node in graph")));
     }
     Ok(columns)
+}
+
+/// element 1 つ分の列: 全ラベルのプロパティを名前順に並べ、プロパティにない KEY 列を後ろに足す
+/// （golden `expand_multi_label` / `expand_edge_key` / `expand_node_key`）
+fn element_columns(e: &Element) -> Vec<ExpandColumn> {
+    let column = |property: &str, ty: &str, measure: bool| ExpandColumn {
+        name: format!("{}_{}", e.alias, property),
+        ty: ty.to_string(),
+        measure,
+        element: e.alias.clone(),
+        property: property.to_string(),
+    };
+    let mut properties: Vec<&Property> = e.properties.iter().collect();
+    properties.sort_by_key(|p| p.name.to_ascii_lowercase());
+    let keys = e
+        .key
+        .iter()
+        .zip(&e.key_types)
+        .filter(|(k, _)| !e.properties.iter().any(|p| p.name.eq_ignore_ascii_case(k)))
+        .map(|(k, ty)| column(k, ty, false));
+    properties.iter().map(|p| column(&p.name, &p.ty, p.measure_type.is_some())).chain(keys).collect()
 }
 
 /// GRAPH_EXPAND を含むクエリの書き換え結果

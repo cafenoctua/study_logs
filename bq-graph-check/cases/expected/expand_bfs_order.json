@@ -1,0 +1,43 @@
+{
+  "case": "expand_bfs_order",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "Orders_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "ToA_to_a_amount",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "ToA_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "CustA_a_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "CustA_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "CustB_b_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "CustB_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "X_x_name",
+      "type": "STRING"
+    },
+    {
+      "name": "X_customer_id",
+      "type": "INTEGER"
+    }
+  ]
+}
