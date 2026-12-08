@@ -91,9 +91,11 @@ fn graph_over_nested_columns_exposes_struct_and_array_properties() {
 #[test]
 fn all_cases_match_golden_with_bq_schema_catalog() {
     let dir = std::env::var_os("BQ_SCHEMA_DIR").map_or_else(|| fixture("bq_schema"), PathBuf::from);
-    let mut catalog = load_bq_schema_dir(&dir).expect("load bq schema dir");
-    catalog.add_graph_ddl(&common::case_sql("ddl_ok")).expect("graph ddl registers");
     let reference = common::catalog_with_graph();
+    let mut catalog = load_bq_schema_dir(&dir).expect("load bq schema dir");
+    // bq のスキーマには project が入らないので、比較対象の catalog.json と同じ project を持たせる
+    catalog.project = reference.project.clone();
+    catalog.add_graph_ddl(&common::case_sql("ddl_ok")).expect("graph ddl registers");
     let cases_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cases");
     let mut names: Vec<String> = std::fs::read_dir(cases_dir)
         .expect("cases dir")
