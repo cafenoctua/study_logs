@@ -85,7 +85,7 @@ C0（素の SQL）と C1（Measures）で同じテーブルを使う。C1 = C0 +
 
 - grain は各モデルの description の先頭と `meta.grain` に書いてある
 - 公開層なので model contract を enforced にし、主キーの制約（BigQuery では NOT ENFORCED）を付けた。snapshot には contract を付けられないのでテストだけ
-- 売上は `fct_order_lines.line_amount`（または `fct_orders.merchandise_amount`）を、`is_cancelled = false` で集計する
+- 売上などの業務の定義はここには書かない（下の「description の書き方」）
 - カテゴリは2通り
   - 現在のカテゴリ: `product_id` → `dim_product`
   - 注文した時点のカテゴリ: `product_version_key` → `dim_product_scd2`（`dbt_valid_to IS NULL`）
@@ -93,6 +93,24 @@ C0（素の SQL）と C1（Measures）で同じテーブルを使う。C1 = C0 +
   - 業務上の有効期間は `valid_from` / `valid_to`（PIM の版）
   - `dbt_valid_from` / `dbt_valid_to` は、その版の内容を dbt が知っていた期間。あとから届く訂正で切り替わる
 - K1 を C0 で解く SQL: `analyses/c0/k1_daily_category_sales.sql`
+
+## description の書き方
+
+description は `persist_docs` で BigQuery に書き込まれ、Knowledge Catalog にも取り込まれる。
+業務の定義は **Knowledge Catalog の用語集にだけ** 置く（Terraform の `glossary.tf`。別の PR で足す）。
+検証では Knowledge Catalog の有無で Gemini の正答率を比べるので、ほかの経路から業務の定義が漏れないようにする。
+
+- 書く: そのテーブル・列が何か
+  - grain（1行 = 何か）、キー、どのテーブルにつながるか
+  - 単位・通貨・タイムゾーン（値がどう表されているか）
+  - ソース（どのシステムのどの値か）と、値の意味・計算式（例: `unit_price × quantity`）
+- 書かない: 業務の定義
+  - 売上・純売上・CVR などの指標をどう計算するか、どの列を使うか
+  - 何を除くか・含めるか（キャンセル・テスト注文・返品の扱い）
+  - 業務の日付をどのタイムゾーンで切るか
+  - 指標にどのカテゴリ（現在か、注文した時点か）を使うか
+  - 「売上の正は OMS」のような、どのソースを正とするか
+- 対象は models・sources・snapshots の description と、view になるモデルの SQL のコメント（view の定義として BigQuery に残る）。`analyses/` のコメントにも書かない
 
 ## property_graph materialization
 

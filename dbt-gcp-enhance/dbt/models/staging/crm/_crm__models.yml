@@ -1,7 +1,7 @@
 # フェーズ B（--vars '{phase_b: true}'）でだけ有効
 models:
   - name: stg_crm_members
-    description: "CRM の会員。grain: 1行 = 1会員 ID。同じ人物の2つの会員 ID は email_hash が同じ"
+    description: "CRM の会員。grain: 1行 = 1会員 ID"
     columns:
       - name: member_id
         description: 会員 ID
@@ -9,7 +9,7 @@ models:
           - unique
           - not_null
       - name: email_hash
-        description: メールアドレスのハッシュ。名寄せ（Same-As）の手がかり
+        description: メールアドレスのハッシュ
       - name: member_rank
         description: 会員ランク（bronze / silver / gold / platinum）
         data_tests:

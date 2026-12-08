@@ -3,9 +3,9 @@ snapshots:
     description: |
       商品の SCD2 ディメンション（C0/C1 で共有、C4 も使う）。
       grain: 1行 = 1商品の1版（product_version_key）× snapshot が取り込んだ時点。
-      - 業務上の有効期間は valid_from / valid_to（PIM の版）。注文時点のカテゴリ・定価はこちらで引く
+      - valid_from / valid_to は、PIM でのその版の有効期間
       - dbt_valid_from / dbt_valid_to は、その版の内容を dbt が知っていた期間（あとから届いた訂正で切り替わる）
-      - 今の正の行は dbt_valid_to IS NULL。注文時点の版は「dbt_valid_to IS NULL かつ valid_from <= ordered_at < valid_to」
+      - 最後に届いた内容の行は dbt_valid_to IS NULL。fct_order_lines.product_version_key は、この行のうち valid_from <= ordered_at < valid_to の版を指す
     relation: ref('stg_pim_product_versions')
     config:
       schema: c1_star

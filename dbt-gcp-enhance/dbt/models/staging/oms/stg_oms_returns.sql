@@ -7,6 +7,6 @@ select
     return_quantity,
     refund_amount,
     returned_at,
-    -- 日付は America/Los_Angeles で切る（GA4・OMS の order_date と同じ）
+    -- returned_at の America/Los_Angeles での日付
     date(returned_at, 'America/Los_Angeles') as return_date
 from {{ source('src', 'oms_returns') }}
