@@ -524,5 +524,7 @@ def run_stage(
                 row = scorer.record(attempt)
                 done.add(key)
                 summary.scored.append(row)
-                log(f"{'OK' if row['correct'] else 'NG'} {key}  {row['reason']}")
+                mark = "MIX" if row.get("contaminated") else ("OK" if row["correct"] else "NG")
+                mix = f"  混入: {', '.join(row['contamination_refs'])}" if row.get("contaminated") else ""
+                log(f"{mark} {key}  {row['reason']}{mix}")
     return summary

@@ -456,7 +456,8 @@ def test_cli_gemini_run_with_fakes(tmp_path, capsys):
     )
     assert cli.main(argv, kc_factory=lambda args, _: FakeKcChecker(**KC_EMPTY), **factories) == 0
     assert [r["attempt_key"] for r in wh.inserted[ATTEMPTS_TABLE]] == ["C1/T1/gemini/kc_off/1"]
-    assert "段階 kc_off: 採点 1 件（正解 1）" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "段階 kc_off: 採点 1 件" in out and "正解 1 / 1" in out
 
     # KC の状態が合わなければ止める（終了コード 2・日本語のメッセージ）
     assert cli.main(argv, kc_factory=lambda args, _: FakeKcChecker(**KC_FULL), **factories) == 2

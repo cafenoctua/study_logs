@@ -11,7 +11,7 @@ from dbt_gcp_eval.scoring import ATTEMPTS_TABLE, Attempt, Scorer
 from fakes import FakeWarehouse
 
 DDL = (Path(__file__).resolve().parents[1] / "ddl" / "attempts.sql").read_text(encoding="utf-8")
-DDL_COLUMNS = re.findall(r"^  (\w+) (?:STRING|INT64|BOOL|TIMESTAMP)", DDL, flags=re.M)
+DDL_COLUMNS = re.findall(r"^  (\w+) (?:STRING|INT64|BOOL|TIMESTAMP|ARRAY<STRING>)", DDL, flags=re.M)
 
 K1_COLS = ["order_date", "category", "sales_amount"]
 K1_ROWS = [(dt.date(2020, 12, 1), "Apparel", Decimal("100.50")), (dt.date(2020, 12, 2), "Bags", Decimal("3"))]
@@ -140,9 +140,11 @@ def test_cli_requires_project(monkeypatch, capsys):
 
 
 def test_cli_init_runs_ddl():
-    wh = FakeWarehouse("test-proj").on("CREATE TABLE IF NOT EXISTS")
+    wh = FakeWarehouse("test-proj").on("CREATE TABLE IF NOT EXISTS").on("CREATE OR REPLACE VIEW")
     assert run_cli(["init", "--project", "test-proj"], wh) == 0
     assert "`test-proj.eval.attempts`" in wh.queries[0]
+    assert "ADD COLUMN IF NOT EXISTS contaminated BOOL" in wh.queries[0]  # 前からあるテーブルにも列を足す
+    assert "`test-proj.eval.accuracy`" in wh.queries[1] and "contaminated IS NOT TRUE" in wh.queries[1]
 
 
 def test_cli_score_human_walks_answer_dir(tmp_path, capsys):

@@ -39,24 +39,31 @@ prompt_template: |-
 
 # 構成ごとの公開層（運用モデルの「公開範囲」）。エージェントの datasource にはこれだけを入れる
 # staging と Vault の内部テーブルは渡さない。C0 には Graph を入れない
+# 採点では、回答 SQL がここにないテーブル・Graph を参照したら「混入」として誤答とは別に記録する（正答率から外す）
+#   measures: true の構成だけ MEASURE( / AGG( を使ってよい。GRAPH_TABLE / GRAPH_EXPAND は property_graphs がある構成だけ
 # テーブルは `dataset.table`、Graph は `dataset.graph`（プロジェクトは --project）
 # TODO: dbt のモデル（M1〜M10）ができたら名前を埋める
 configs:
   C0:   # スター + 素の SQL（Graph なし）
     tables: []          # c1_star の Mart（例: c1_star.fct_order_lines, c1_star.dim_product）
     property_graphs: []
+    measures: false
   C1:   # スター + Measures
     tables: []          # C0 と同じ c1_star の Mart
     property_graphs: [] # 例: c1_star.<graph>
+    measures: true
   C2:   # Raw Vault の上に直接 Graph（Graph と履歴 view だけ）
     tables: []          # c2_graph の履歴 view
     property_graphs: [] # 例: c2_graph.<graph>
+    measures: false
   C3:   # Raw Vault → Information Mart + Measures + Graph
     tables: []          # c3_mart の Mart
     property_graphs: []
+    measures: true
   C4:   # 選択的 Vault → Mart + Measures + Graph
     tables: []          # c4_mart の Mart
     property_graphs: []
+    measures: true
 
 # 段階（H5: dbt の意味を Knowledge Catalog に入れると Gemini の正答率が上がるか）
 #   kc_off … Knowledge Catalog に dbt の意味がない。業務用語集も dbt のメタデータの取り込みもまだ作っていない

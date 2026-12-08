@@ -15,7 +15,7 @@ uv sync
 # ADC で sa-eval を impersonate しておく（鍵は作らない）
 # gcloud auth application-default login --impersonate-service-account=<sa-eval のメール>
 
-# eval.attempts を作る（一度だけ。データセット eval は Terraform が作る）
+# eval.attempts と集計の view eval.accuracy を作る（何度流してもよい。足した列は ALTER で足す。データセット eval は Terraform が作る）
 uv run dbt-gcp-eval init --project <PROJECT_ID>
 ```
 
@@ -35,6 +35,9 @@ uv run dbt-gcp-eval score ... --no-write --json
 
 # 人の回答をまとめて（answers/human/<構成>/<問い>.sql）
 uv run dbt-gcp-eval score-human --project <PROJECT_ID>
+
+# 正答率（eval.accuracy。混入を除く）
+uv run dbt-gcp-eval accuracy --project <PROJECT_ID>
 ```
 
 - `PROJECT_ID` を環境変数に入れておけば `--project` は省ける
@@ -70,8 +73,18 @@ uv run dbt-gcp-eval score-human --project <PROJECT_ID>
 | `line_count` | 空行とコメントだけの行を除いた行数 |
 | `bytes_processed` / `bytes_billed` / `slot_ms` | 回答 SQL を流したジョブの統計。キャッシュは使わない。1ジョブの上限は `--max-bytes-billed`（既定 10 GiB） |
 | `result_hash` | 結果のハッシュ（列名は小文字、列順と行順によらない）。同じ結果かどうかの目印 |
+| `contaminated` / `contamination_refs` | 混入（下）。公開層の外の参照を `table:…` / `graph:…` / `feature:GRAPH_TABLE` などで残す |
 
 テーブルの定義は `ddl/attempts.sql`。同じ回答を採点し直すと `attempt_key` が同じ行が増えるので、集計では `scored_at` が最新の行を使う。
+
+### 混入（構成の公開層の外を使った回答）
+
+回答 SQL が参照しているものを、その構成で使ってよいもの（`harness.yaml` の `configs.<構成>` の `tables` / `property_graphs` / `measures`）と比べ、外のものを参照していたら `contaminated = TRUE` にする。誤答とは別の結果で、`correct` は結果の照合のまま残す。人・`mf`・Gemini のどの回答にも当てる。
+
+- 例: C0 での `GRAPH_TABLE` / `GRAPH_EXPAND`（`property_graphs` がない構成）、`MEASURE(` / `AGG(`（`measures: true` でない構成）、`stg_` のテーブル、`raw_vault`、`src` / `truth` / `eval` のデータセット、ほかの構成のデータセット、ほかのプロジェクト、`INFORMATION_SCHEMA`
+- 参照の取り方: sqlglot（BigQuery 方言）のテーブル。sqlglot が読めない SQL（`GRAPH_TABLE` など）は正規表現（バッククォートの名前、`FROM` / `JOIN` のあとのドット区切りの名前）。`GRAPH_TABLE(<graph>)` / `GRAPH_EXPAND(<graph>)` の Graph と構文はいつも正規表現で見る。コメントと文字列の中は見ない。CTE と「別名.配列」（暗黙の UNNEST）は除く。`${PROJECT_ID}` は置き換えてから調べる
+- 公開層が未設定（`tables` も `property_graphs` も空）の構成は判定できないので `contaminated = NULL`
+- 集計（`ddl/accuracy.sql` の view `eval.accuracy`、`dbt-gcp-eval accuracy`、`score-human` / `gemini-run` の最後の行）では、混入した回答を正答率の分母からも外し、件数だけ出す。`NULL` の行は分母に入れ、件数を別に出す
 
 ### テスト
 
@@ -152,12 +165,14 @@ chat の宛先は `projects/<P>/locations/<location>` なので、`dataAgents.ch
 | `src/dbt_gcp_eval/compare.py` | 結果と正解の照合、結果のハッシュ |
 | `src/dbt_gcp_eval/sql_metrics.py` | JOIN 数・行数・CTE 数 |
 | `src/dbt_gcp_eval/warehouse.py` | BigQuery の interface と本物の実装 |
-| `src/dbt_gcp_eval/scoring.py` | 1回の回答を採点して `eval.attempts` の1行にする |
-| `src/dbt_gcp_eval/cli.py` | CLI（`init` / `score` / `score-human` / `agents-sync` / `gemini-run`） |
+| `src/dbt_gcp_eval/scoring.py` | 1回の回答を採点して `eval.attempts` の1行にする。正答率のまとめ |
+| `src/dbt_gcp_eval/contamination.py` | 混入（構成の公開層の外の参照）の判定 |
+| `src/dbt_gcp_eval/cli.py` | CLI（`init` / `score` / `score-human` / `accuracy` / `agents-sync` / `gemini-run`） |
 | `src/dbt_gcp_eval/gemini.py` | データエージェントの組み立て・同期・確認、chat のリクエスト・呼び出し・ループ |
 | `src/dbt_gcp_eval/knowledge_catalog.py` | Knowledge Catalog の状態の確認（段階を流してよいか） |
 | `specs/questions.yaml` | 問いごとの照合の決めごと |
 | `specs/prompts_ja.yaml` | 問いの文（人向けの `text`・Gemini 向けの `text_user`）と結果の列 |
-| `harness.yaml` | Gemini の試行の設定 |
+| `harness.yaml` | Gemini の試行の設定。構成の公開層は混入の判定にも使う |
 | `ddl/attempts.sql` | `eval.attempts` の DDL |
+| `ddl/accuracy.sql` | 正答率の view `eval.accuracy`（混入を除く）の DDL |
 | `answers/human/` | 人の回答 SQL |

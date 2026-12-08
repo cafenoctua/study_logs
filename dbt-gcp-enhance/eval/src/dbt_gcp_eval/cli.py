@@ -3,6 +3,7 @@
     uv run dbt-gcp-eval init  --project P
     uv run dbt-gcp-eval score --project P --config C0 --question K1 --answerer human --sql-file answers/human/C0/K1.sql
     uv run dbt-gcp-eval score-human --project P [--config C0 ...] [--question K1 ...]
+    uv run dbt-gcp-eval accuracy --project P
     uv run dbt-gcp-eval agents-sync --project P [--config C1 ...]
     uv run dbt-gcp-eval gemini-run --project P --stage kc_off|kc_on [--config C1 ...] [--question K1 ...] [--trials 1]
     uv run dbt-gcp-eval gemini-run --project P --dry-run
@@ -17,7 +18,8 @@ import sys
 from pathlib import Path
 from typing import Callable, Sequence
 
-from .scoring import ANSWERERS, GEMINI_STAGES, Attempt, Scorer
+from .contamination import DEFAULT_HARNESS_PATH, load_allowed
+from .scoring import ANSWERERS, GEMINI_STAGES, Attempt, Scorer, summarize
 from .spec import CONFIG_IDS, QUESTION_IDS, load_specs, DEFAULT_SPEC_PATH
 from .warehouse import Warehouse
 
@@ -64,6 +66,7 @@ def _add_common(p: argparse.ArgumentParser) -> None:
         help="1ジョブの課金バイトの上限（既定 10 GiB）",
     )
     p.add_argument("--spec", default=str(DEFAULT_SPEC_PATH), help="照合の決めごと（YAML）")
+    p.add_argument("--harness", type=Path, default=DEFAULT_HARNESS_PATH, help="試行の設定（YAML）。構成の公開層（混入の判定）もここから読む")
 
 
 def _add_score_flags(p: argparse.ArgumentParser) -> None:
@@ -100,17 +103,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_human.add_argument("--trial", type=int, default=1)
     p_human.add_argument("--answers-dir", type=Path, default=HUMAN_ANSWERS_DIR)
 
-    from .gemini import DEFAULT_HARNESS_PATH, DEFAULT_OUT_DIR, DEFAULT_PROMPTS_PATH
+    from .gemini import DEFAULT_OUT_DIR, DEFAULT_PROMPTS_PATH
+
+    p_acc = sub.add_parser("accuracy", help="正答率（eval.accuracy。混入を除く）を出す")
+    _add_common(p_acc)
 
     p_agents = sub.add_parser("agents-sync", help="構成ごとのデータエージェントを作る・直す（何度流してもよい）")
     _add_common(p_agents)
-    p_agents.add_argument("--harness", type=Path, default=DEFAULT_HARNESS_PATH, help="試行の設定（YAML）")
     p_agents.add_argument("--prompts", type=Path, default=DEFAULT_PROMPTS_PATH, help="問いの文（YAML）")
     p_agents.add_argument("--config", nargs="*", choices=CONFIG_IDS, default=None, help="絞る構成（既定は公開層のある全部）")
 
     p_gem = sub.add_parser("gemini-run", help="データエージェントで Gemini に解かせて採点する")
     _add_common(p_gem)
-    p_gem.add_argument("--harness", type=Path, default=DEFAULT_HARNESS_PATH, help="試行の設定（YAML）")
     p_gem.add_argument("--prompts", type=Path, default=DEFAULT_PROMPTS_PATH, help="問いの文（YAML）")
     p_gem.add_argument("--config", nargs="*", choices=CONFIG_IDS, default=None, help="絞る構成（既定は公開層のある全部）")
     p_gem.add_argument("--question", nargs="*", type=str.upper, choices=QUESTION_IDS, default=None)
@@ -149,9 +153,10 @@ def _report(row: dict, as_json: bool) -> None:
     if as_json:
         print(json.dumps(row, ensure_ascii=False))
         return
-    mark = "OK" if row["correct"] else "NG"
+    mark = "MIX" if row.get("contaminated") else ("OK" if row["correct"] else "NG")
+    mix = f"  混入: {', '.join(row['contamination_refs'])}" if row.get("contaminated") else ""
     print(
-        f"{mark} {row['attempt_key']}  {row['reason']}"
+        f"{mark} {row['attempt_key']}  {row['reason']}{mix}"
         f"  lines={row['line_count']} joins={row['join_count']} ctes={row['cte_count']}"
         f" bytes={row['bytes_processed']}"
     )
@@ -172,7 +177,9 @@ def main(
         return _agents_sync(args, agent_client_factory)
     if args.command == "gemini-run":
         return _gemini_run(args, warehouse_factory, chat_client_factory, agent_client_factory, kc_factory)
-    scorer = Scorer(warehouse_factory(args), specs=load_specs(args.spec))
+    if args.command == "accuracy":
+        return _accuracy(args, warehouse_factory)
+    scorer = _scorer(args, warehouse_factory)
 
     if args.command == "init":
         scorer.init_tables()
@@ -201,9 +208,53 @@ def main(
             for config, qid, path in files
         ]
 
+    rows = []
     for attempt in targets:
         row = scorer.score(attempt) if args.no_write else scorer.record(attempt)
+        rows.append(row)
         _report(row, args.json)
+    if len(rows) > 1 and not args.json:
+        print(_summary_line(summarize(rows)))
+    return 0
+
+
+def _scorer(args, warehouse_factory: WarehouseFactory, run_id: str | None = None) -> Scorer:
+    return Scorer(
+        warehouse_factory(args), specs=load_specs(args.spec), run_id=run_id,
+        allowed=load_allowed(args.harness, project=args.project),
+    )
+
+
+def _summary_line(s: dict) -> str:
+    acc = "—" if s["accuracy"] is None else f"{s['accuracy']:.1%}"
+    return (
+        f"正解 {s['correct']} / {s['scored']}（正答率 {acc}。混入 {s['contaminated']} 件は除外"
+        f"、混入を判定できなかった {s['contamination_unknown']} 件は含む）"
+    )
+
+
+def _accuracy(args, warehouse_factory: WarehouseFactory) -> int:
+    from .warehouse import QueryError
+
+    wh = warehouse_factory(args)
+    sql = (
+        f"SELECT config, question_id, answerer, context_stage, attempts, contaminated, contamination_unknown, scored, correct, accuracy"
+        f" FROM `{wh.project}.eval.accuracy` ORDER BY config, question_id, answerer, context_stage"
+    )
+    try:
+        run = wh.run_query(sql)
+    except QueryError as e:
+        print(f"eval.accuracy を読めない（先に `dbt-gcp-eval init` を流す）: {e}", file=sys.stderr)
+        return 1
+    cols = [c.lower() for c in run.result.columns]
+    print("構成  問い  回答者  段階    正解/採点  正答率  混入  判定不能")
+    for r in run.result.rows:
+        d = dict(zip(cols, r))
+        acc = "—" if d["accuracy"] is None else f"{float(d['accuracy']):.1%}"
+        print(
+            f"{d['config']:4}  {d['question_id']:4}  {d['answerer']:6}  {d['context_stage']:6}"
+            f"  {d['correct']:>4}/{d['scored']:<4}  {acc:>6}  {d['contaminated']:>4}  {d['contamination_unknown']:>6}"
+        )
     return 0
 
 
@@ -263,7 +314,7 @@ def _gemini_run(
         print("--stage kc_off か --stage kc_on を指定してください（段階ごとに Knowledge Catalog の状態が違うため、1回に1段階）", file=sys.stderr)
         return 2
 
-    scorer = Scorer(warehouse_factory(args), specs=load_specs(args.spec))
+    scorer = _scorer(args, warehouse_factory)
     try:
         summary = run_stage(
             harness, args.stage,
@@ -273,11 +324,11 @@ def _gemini_run(
     except (KcStateMismatch, AgentMismatch, ValueError) as e:
         print(str(e), file=sys.stderr)
         return 2
-    correct = sum(1 for r in summary.scored if r["correct"])
     print(
-        f"段階 {summary.stage}: 採点 {len(summary.scored)} 件（正解 {correct}）、実施済みで飛ばした {len(summary.skipped)} 件、"
+        f"段階 {summary.stage}: 採点 {len(summary.scored)} 件、実施済みで飛ばした {len(summary.skipped)} 件、"
         f"API の失敗 {len(summary.api_errors)} 件。生の応答: {args.out_dir / scorer.run_id}"
     )
+    print(_summary_line(summarize(summary.scored)))
     return 1 if summary.api_errors else 0
 
 

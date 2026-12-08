@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .compare import ResultTable, compare, result_hash
+from .contamination import AllowedSet, check as check_contamination, load_allowed
 from .spec import CONFIG_IDS, QUESTION_IDS, SpecSet, load_specs
 from .sql_metrics import measure
 from .warehouse import QueryError, Warehouse
@@ -18,7 +19,8 @@ ANSWERERS = ("human", "mf", "gemini")
 GEMINI_STAGES = ("kc_off", "kc_on")
 STAGES = (*GEMINI_STAGES, "n/a")
 ATTEMPTS_TABLE = "eval.attempts"
-DDL_PATH = Path(__file__).resolve().parents[2] / "ddl" / "attempts.sql"
+DDL_DIR = Path(__file__).resolve().parents[2] / "ddl"
+DDL_PATHS = (DDL_DIR / "attempts.sql", DDL_DIR / "accuracy.sql")
 
 
 @dataclass(frozen=True)
@@ -62,16 +64,42 @@ def validate(a: Attempt) -> None:
         raise ValueError(f"{a.answerer} の段階は n/a: {a.context_stage}")
 
 
+def summarize(rows) -> dict[str, Any]:
+    """採点した行の件数と正答率。混入（contaminated = True）は正答率の分母から外し、件数だけ数える。
+
+    ddl/accuracy.sql の view と同じ決まり（contaminated が None の行は分母に入れる）。
+    """
+    rows = list(rows)
+    valid = [r for r in rows if r.get("contaminated") is not True]
+    correct = sum(1 for r in valid if r.get("correct"))
+    return {
+        "attempts": len(rows),
+        "contaminated": len(rows) - len(valid),
+        "contamination_unknown": sum(1 for r in rows if r.get("contaminated") is None),
+        "scored": len(valid),
+        "correct": correct,
+        "accuracy": correct / len(valid) if valid else None,
+    }
+
+
 def render_sql(sql: str, project: str) -> str:
     """scripts/data と同じく `${PROJECT_ID}` をプロジェクト ID に置き換える。"""
     return sql.replace("${PROJECT_ID}", project)
 
 
 class Scorer:
-    def __init__(self, warehouse: Warehouse, specs: SpecSet | None = None, run_id: str | None = None) -> None:
+    def __init__(
+        self,
+        warehouse: Warehouse,
+        specs: SpecSet | None = None,
+        run_id: str | None = None,
+        allowed: dict[str, AllowedSet] | None = None,
+    ) -> None:
         self.warehouse = warehouse
         self.specs = specs or load_specs()
         self.run_id = run_id or uuid.uuid4().hex[:12]
+        # 構成ごとに使ってよいもの（混入の判定）。既定は harness.yaml の configs
+        self.allowed = allowed if allowed is not None else load_allowed(project=warehouse.project)
         self._truth: dict[str, ResultTable] = {}
 
     def truth(self, question_id: str) -> ResultTable:
@@ -86,6 +114,7 @@ class Scorer:
         spec = self.specs.get(attempt.question_id)
         sql = attempt.sql_text or ""
         metrics = measure(sql) if sql.strip() else None
+        mix = check_contamination(render_sql(sql, self.warehouse.project), self.allowed.get(attempt.config), self.warehouse.project)
         row: dict[str, Any] = {
             "attempt_key": attempt.key,
             "run_id": self.run_id,
@@ -112,6 +141,8 @@ class Scorer:
             "result_hash": None,
             "spec_version": self.specs.version,
             "source_path": attempt.source_path,
+            "contaminated": mix.contaminated,
+            "contamination_refs": list(mix.refs),
         }
         if not sql.strip():
             row["reason"] = "SQL がない"
@@ -145,5 +176,6 @@ class Scorer:
         return row
 
     def init_tables(self) -> None:
-        """eval.attempts を作る（なければ）。データセットは作らない。"""
-        self.warehouse.run_query(render_sql(DDL_PATH.read_text(encoding="utf-8"), self.warehouse.project))
+        """eval.attempts（なければ作る・足りない列を足す）と集計の view eval.accuracy を作る。データセットは作らない。"""
+        for path in DDL_PATHS:
+            self.warehouse.run_query(render_sql(path.read_text(encoding="utf-8"), self.warehouse.project))
