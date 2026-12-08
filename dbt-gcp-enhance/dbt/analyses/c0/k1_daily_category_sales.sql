@@ -1,5 +1,5 @@
 -- K1（C0: 素の SQL）: 2020-12 のカテゴリ別日次売上
--- 売上 = OMS の明細金額の合計（税・送料を含まない）。キャンセル（テスト注文）を除く。カテゴリは現在の値
+-- 業務の定義（売上の計算・除外する注文・カテゴリ）は Knowledge Catalog の用語集を見る（README「description の書き方」）
 select
     l.order_date,
     p.category,

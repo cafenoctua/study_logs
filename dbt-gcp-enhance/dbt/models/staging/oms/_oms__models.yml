@@ -1,8 +1,7 @@
 models:
   - name: stg_oms_orders
     description: |
-      OMS の注文ヘッダ。grain: 1行 = 1注文。
-      売上の正は OMS。テスト注文は order_status = 'cancelled'。GA4 にない注文（計測漏れ）も含む。
+      OMS の注文ヘッダ。grain: 1行 = 1注文。GA4 に記録されていない注文も含む。
     columns:
       - name: order_id
         description: 注文 ID。GA4 の transaction_id と同じ値（計測漏れの注文は GA4 にない9桁の ID）
@@ -29,7 +28,7 @@ models:
               arguments:
                 values: ["completed", "cancelled"]
       - name: is_cancelled
-        description: キャンセルされた注文か（テスト注文を含む）。売上から除く
+        description: order_status = 'cancelled' か
       - name: currency
         description: 通貨（USD）
       - name: merchandise_amount
@@ -39,7 +38,7 @@ models:
       - name: tax_amount
         description: 税
       - name: total_amount
-        description: 請求額（merchandise_amount + shipping_fee + tax_amount）。売上の集計には merchandise_amount を使う
+        description: 請求額（merchandise_amount + shipping_fee + tax_amount）
 
   - name: stg_oms_order_lines
     description: "OMS の注文明細。grain: 1行 = 1注文の1明細（order_id × line_number）"

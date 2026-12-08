@@ -2,7 +2,6 @@ sources:
   - name: src
     description: |
       ダミーのソース（scripts/data で作る）。データセット src。dbt は読むだけ。
-      罠の答え（フラグ）は truth にあり、dbt からは読まない。
     schema: src
     tables:
       - name: oms_orders

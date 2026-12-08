@@ -34,7 +34,7 @@ models:
       - name: transaction_id
         description: 取引 ID（purchase のとき）。OMS の order_id と突き合わせられる
       - name: purchase_revenue_usd
-        description: GA4 の購入金額（USD）。売上の正は OMS なので、集計には使わない
+        description: GA4 の購入金額（USD）
       - name: total_item_quantity
         description: GA4 の購入点数
       - name: device_category
@@ -51,7 +51,6 @@ models:
   - name: stg_ga4_event_items
     description: |
       GA4 のイベントの items を展開したもの。grain: 1行 = 1イベントの1商品（event_key × item_index）。
-      view_item・add_to_cart・purchase などの商品単位の行動に使う。
     columns:
       - name: event_item_key
         description: キー（event_key-item_index）
@@ -85,13 +84,13 @@ models:
       - name: item_name
         description: 商品名（GA4 の値）
       - name: item_category
-        description: カテゴリ（GA4 の値）。分析では PIM のカテゴリを正とする
+        description: カテゴリ（GA4 の値）
       - name: price_usd
         description: GA4 の単価（USD）。価格改定後は PIM・OMS とずれる
       - name: quantity
         description: 数量
       - name: item_revenue_usd
-        description: GA4 の商品の売上（USD）
+        description: GA4 の item_revenue_in_usd（USD）
 
   - name: stg_ga4_sessions
     description: |
