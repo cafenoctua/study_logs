@@ -15,9 +15,37 @@ BigQuery Graph / Measures（`CREATE PROPERTY GRAPH` + `MEASURE`、`GRAPH_TABLE`�
 
 ## 使い方
 ```bash
-cargo test                 # golden との照合テスト
-cargo run --release        # cases/*.sql をローカルで判定し、dry run の golden と並べた表を出す
+cargo test                                          # golden との照合テスト
+cargo run --release -- check --catalog catalog.json cases/*.sql
+cargo run --release -- compare                      # cases/*.sql の判定を dry run の golden と並べた表を出す
 ```
+
+### `check`: SQL ファイルを判定する
+```bash
+bq-graph-check check --catalog <catalog.json> [--graph <ddl.sql> ...] [--format human|json] <files...>
+```
+- `CREATE PROPERTY GRAPH` を含むファイルは自動で graph DDL と判別し、ほかのファイルより先に graph として登録する（引数の順は問わない）。`--graph` で明示することもできる
+- 既定（`--format human`）は、エラーのあるファイルだけを `path:line:col: message` で出す。エラーがなければ何も出さない
+  ```
+  cases/expand_bad_col.sql:3:7: Unrecognized name: Orders_total_amountX; Did you mean Orders_total_amount?
+  ```
+- `--format json` はファイルごとの判定・エラー・位置・出力スキーマを出す
+  ```json
+  {
+    "ok": false,
+    "files": [
+      { "path": "cases/ddl_ok.sql", "kind": "graph_ddl", "ok": true, "error": null, "schema": null },
+      { "path": "cases/expand_ok.sql", "kind": "query", "ok": true, "error": null,
+        "schema": [{ "name": "customer_name", "type": "STRING" }, { "name": "revenue", "type": "NUMERIC" }, { "name": "order_count", "type": "INT64" }] },
+      { "path": "cases/expand_bad_col.sql", "kind": "query", "ok": false,
+        "error": { "message": "Unrecognized name: ...", "line": 3, "column": 7 }, "schema": null }
+    ]
+  }
+  ```
+- exit code: `0` = すべて OK、`1` = エラーのあるファイルがある、`2` = カタログや SQL ファイルが読めないなど、判定まで進めなかった
+
+### `compare`: dry run との突き合わせ表
+`cases/*.sql` をローカルで判定し、BigQuery dry run の golden（`cases/expected/`）と並べた表を出す。既定ではこのクレートの `catalog.json` と `cases/` を使う（`--catalog` / `--cases` で変更可）。
 
 golden を BigQuery で作り直す（任意。dataset `dbt_graph_verify` に `stg_orders` / `stg_customers` / `shop_graph` が必要。dry run なので課金なし）:
 ```bash
@@ -31,7 +59,8 @@ BQ_PROJECT=<your-project> sh scripts/dryrun.sh
 | `src/feature_selfcheck.rs` | 起動時の自己診断。measure DDL 用の言語機能 ID を候補から決める |
 | `src/graph_model.rs` | `CREATE PROPERTY GRAPH` の AST から graph のモデルを作る |
 | `src/graph_expand.rs` | GRAPH_EXPAND のスキーマ導出、文字数を保つ書き換え、AGG / measure の規則チェック |
-| `src/main.rs` | dry run との突き合わせ表を出す CLI |
+| `src/main.rs` | CLI の引数解析（clap） |
+| `src/cli.rs` | `check`（判定・出力・exit code）と `compare`（dry run との突き合わせ表） |
 | `cases/` | 判定対象の SQL と golden（`expected/`） |
 | `catalog.json` | テーブル定義。`project` は golden を作った BigQuery の project（GRAPH_NODE などの型表示に入る。省略可） |
 | `vendor/googlesql/` | パッチ済みの googlesql crate（変更箇所に `[bq-graph-check patch]`） |
