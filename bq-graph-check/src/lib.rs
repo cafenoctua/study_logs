@@ -68,6 +68,15 @@ pub struct Verdict {
     pub schema: Option<Vec<Column>>,
 }
 
+/// 文そのものが `CREATE [OR REPLACE] PROPERTY GRAPH` かを構文木で判定する（コメントや文字列中の文言には反応しない）。
+/// 構文エラーで parse できないものは graph DDL とみなさない（クエリとして解析され、エラーが報告される）。
+pub fn is_graph_ddl(sql: &str) -> bool {
+    new_module()
+        .ok()
+        .and_then(|mut m| m.parse_statement(sql).ok())
+        .is_some_and(|p| p.root().kind() == "ASTCreatePropertyGraphStatement")
+}
+
 pub fn check(sql: &str, catalog: &Catalog) -> Verdict {
     let result = (|| -> Result<Vec<Column>, LocalError> {
         let mut module = new_module()?;

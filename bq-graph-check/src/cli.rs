@@ -48,12 +48,6 @@ pub struct SchemaColumn {
     pub ty: String,
 }
 
-/// `CREATE [OR REPLACE] PROPERTY GRAPH` を含むファイルを graph DDL とみなす
-pub fn is_graph_ddl(sql: &str) -> bool {
-    let normalized = sql.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
-    ["create property graph", "create or replace property graph"].iter().any(|p| normalized.contains(p))
-}
-
 impl Diagnostic {
     /// BigQuery 形式の `... at [L:C]` を本文と位置に分ける
     fn from_message(message: &str) -> Self {
@@ -78,7 +72,7 @@ fn file_report(path: &Path, kind: Kind, verdict: Verdict) -> FileReport {
     }
 }
 
-/// graph DDL（`graphs` と、`files` のうち `CREATE PROPERTY GRAPH` を含むもの）を先に登録してから、
+/// graph DDL（`graphs` と、`files` のうち構文木が `CREATE PROPERTY GRAPH` 文のもの）を先に登録してから、
 /// 残りのファイルを判定する。結果は `graphs`、`files` の順に引数どおり並べる。
 pub fn run_check(mut catalog: Catalog, graphs: &[PathBuf], files: &[PathBuf]) -> anyhow::Result<Report> {
     let inputs = graphs
@@ -87,7 +81,7 @@ pub fn run_check(mut catalog: Catalog, graphs: &[PathBuf], files: &[PathBuf]) ->
         .chain(files.iter().map(|p| (p, false)))
         .map(|(p, forced)| {
             let sql = std::fs::read_to_string(p).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
-            let kind = if forced || is_graph_ddl(&sql) { Kind::GraphDdl } else { Kind::Query };
+            let kind = if forced || bq_graph_check::is_graph_ddl(&sql) { Kind::GraphDdl } else { Kind::Query };
             Ok((p, kind, sql))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;

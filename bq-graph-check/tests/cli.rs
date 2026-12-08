@@ -21,9 +21,6 @@ fn check(files: &[&str]) -> Output {
     run(&args)
 }
 
-/// 位置が BigQuery とまだずれているケース（library の check() と同じ位置を出すことだけ確かめる）
-const KNOWN_LOCATION_GAPS: &[&str] = &["expand_measure_without_agg"];
-
 /// エラー末尾 `at [L:C]` を (L, C) にする
 fn parse_location(err: &str) -> (u64, u64) {
     let (_, pos) = err.rsplit_once("at [").expect("error has location");
@@ -108,13 +105,7 @@ fn json_output_matches_bigquery_golden_for_every_case() {
                 .collect();
             assert_eq!(schema, expected, "{name}");
         } else {
-            let (line, col) = if KNOWN_LOCATION_GAPS.contains(&name) {
-                let mut catalog = common::catalog();
-                catalog.add_graph_ddl(&common::case_sql("ddl_ok")).unwrap();
-                parse_location(&bq_graph_check::check(&common::case_sql(name), &catalog).error.unwrap())
-            } else {
-                golden_location(name)
-            };
+            let (line, col) = golden_location(name);
             assert_eq!(file["error"]["line"].as_u64(), Some(line), "{name}: {file}");
             assert_eq!(file["error"]["column"].as_u64(), Some(col), "{name}: {file}");
             assert!(file["error"]["message"].as_str().is_some_and(|m| !m.contains("at [")), "{name}: {file}");
@@ -148,7 +139,7 @@ fn compare_subcommand_prints_table_agreeing_with_dry_run() {
     for name in ["ddl_bad_measure_col", "ddl_ok", "expand_bad_col", "expand_measure_without_agg", "expand_ok", "match_bad_prop", "match_ok"] {
         assert!(out.contains(&format!("| {name} |")), "{name} missing: {out}");
     }
-    // 判定（OK / NG）はすべて dry run と一致する（位置の一致は KNOWN_LOCATION_GAPS を除く）
+    // 判定（OK / NG）はすべて dry run と一致する（位置も golden と一致する）
     for row in out.lines().filter(|l| l.starts_with("| ") && !l.starts_with("| case")) {
         let cells: Vec<&str> = row.split('|').map(str::trim).collect();
         assert_eq!(cells[4], "✅", "{row}");
@@ -168,4 +159,19 @@ fn invalid_graph_option_ddl_is_reported_and_exits_one() {
     let o = run(&["check", "--catalog", "catalog.json", "--graph", "cases/ddl_bad_measure_col.sql", "cases/match_ok.sql"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(stdout(&o).starts_with(&format!("cases/ddl_bad_measure_col.sql:{line}:{col}: ")), "{}", stdout(&o));
+}
+
+#[test]
+fn query_mentioning_create_property_graph_in_comment_is_not_graph_ddl() {
+    // コメントに DDL の文言があっても、文そのものがクエリならクエリとして判定する
+    let dir = std::env::temp_dir().join(format!("bq-graph-check-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("commented_query.sql");
+    let sql = format!("-- ref: create property graph dbt_graph_verify.shop_graph\n{}", common::case_sql("expand_ok"));
+    std::fs::write(&path, sql).unwrap();
+    let o = run(&["check", "--catalog", "catalog.json", "--format", "json", "cases/ddl_ok.sql", path.to_str().unwrap()]);
+    let report: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    let kinds: Vec<&str> = report["files"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["graph_ddl", "query"], "{report}");
+    assert_eq!(o.status.code(), Some(0), "{report}");
 }
