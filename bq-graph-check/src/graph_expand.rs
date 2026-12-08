@@ -6,9 +6,10 @@
 //! 4. 「measure 列は AGG の中でしか参照できない」ルールを元 SQL の AST で検査する
 //!
 //! 置き換えは文字数を保つので、GoogleSQL が返すエラー位置は元 SQL の位置のまま使える。
-use crate::graph_model::GraphModel;
+use crate::graph_model::{Element, GraphModel, Property};
+use crate::Catalog;
 use googlesql::AstNode;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,44 +30,48 @@ pub struct SqlError {
 }
 
 /// GRAPH_EXPAND（flatten_results => TRUE）の出力スキーマを導出する。
-/// BigQuery のドキュメントにある入力制約のうち、root が 1 つ・入次数 1 以下・全 node 到達可能を検査する。
-pub fn expand_schema(g: &GraphModel) -> anyhow::Result<Vec<ExpandColumn>> {
-    let mut in_degree: BTreeMap<&str, usize> = g.nodes.iter().map(|n| (n.alias.as_str(), 0)).collect();
-    for e in &g.edges {
-        *in_degree.entry(e.destination.node_alias.as_str()).or_default() += 1;
-    }
-    if let Some((node, _)) = in_degree.iter().find(|(_, d)| **d > 1) {
-        anyhow::bail!("GRAPH_EXPAND requires every node to have in-degree at most 1, but {node} has more");
-    }
-    let roots: Vec<&str> = in_degree.iter().filter(|(_, d)| **d == 0).map(|(n, _)| *n).collect();
-    anyhow::ensure!(roots.len() == 1, "GRAPH_EXPAND requires exactly one root node (in-degree 0), found {roots:?}");
-
-    // root から edge（source -> destination）をたどる。入次数 1 以下 + 到達チェックで循環も弾ける
-    let mut order = Vec::new();
-    let mut stack = vec![roots[0]];
-    let mut seen = HashSet::new();
-    while let Some(n) = stack.pop() {
-        if !seen.insert(n) {
-            anyhow::bail!("GRAPH_EXPAND requires an acyclic graph (cycle through {n})");
-        }
-        order.push(n);
-        for e in g.edges.iter().filter(|e| e.source.node_alias == n).rev() {
-            stack.push(e.destination.node_alias.as_str());
-        }
-    }
-    let unreachable: Vec<&str> = g.nodes.iter().map(|n| n.alias.as_str()).filter(|n| !seen.contains(n)).collect();
-    anyhow::ensure!(unreachable.is_empty(), "GRAPH_EXPAND requires every node to be reachable from the root, unreachable: {unreachable:?}");
+/// 規則は BigQuery の dry run の golden（scripts/setup_bq.sql の ge_* / ge2_* graph）から読み取ったもの:
+/// - node が複数あるのに edge が無い graph と、root（入次数 0 の node）が複数ある graph は拒否する
+/// - node は root から幅優先（同じ深さは edge の宣言順）に並べ、node 内はプロパティ名のバイト順、
+///   そのあとにプロパティに無い key 列を `<node>_<key>` として足す
+/// - 入次数 2 以上の node（とその子孫）は root からの経路ごとに展開し、列名に経路の edge 名を付ける
+///   （`AToHub_Hub_customer_id`、`AToH_H_HToT_T_customer_id`）
+///
+/// エラー文は `Invalid table-valued function <関数名> ` に続く本文（呼び出し側で前置きを付ける）。
+pub fn expand_schema(g: &GraphModel, catalog: &Catalog) -> anyhow::Result<Vec<ExpandColumn>> {
+    anyhow::ensure!(
+        g.nodes.len() <= 1 || !g.edges.is_empty(),
+        "Graph must have at least one valid edge if there are multiple node tables."
+    );
+    let in_degree = |n: &str| g.edges.iter().filter(|e| e.destination.node_alias == n).count();
+    let mut roots: Vec<&str> = g.nodes.iter().map(|n| n.alias.as_str()).filter(|n| in_degree(n) == 0).collect();
+    roots.sort_unstable();
+    anyhow::ensure!(
+        roots.len() <= 1,
+        "The graph has multiple root node tables ({}), but no start_node was provided. Please specify a start_node. Root node tables found: {}.",
+        roots.len(),
+        roots.join(", ")
+    );
+    let root = *roots.first().ok_or_else(|| anyhow::anyhow!("GRAPH_EXPAND requires a root node (in-degree 0), but the graph is cyclic"))?;
 
     let mut columns = Vec::new();
-    for alias in order {
+    // (node, 列名の前置き, 経路が 1 本だけか, root からの深さ)
+    let mut queue = VecDeque::from([(root, root.to_string(), true, 0)]);
+    while let Some((alias, prefix, single_path, depth)) = queue.pop_front() {
+        // 循環のない経路の長さは node 数未満。超えたら root から到達できる循環がある
+        anyhow::ensure!(depth < g.nodes.len(), "GRAPH_EXPAND requires an acyclic graph (cycle through {alias})");
         let node = g.nodes.iter().find(|n| n.alias == alias).expect("node in graph");
-        columns.extend(node.properties.iter().map(|p| ExpandColumn {
-            name: format!("{}_{}", node.alias, p.name),
-            ty: p.ty.clone(),
-            measure: p.measure_type.is_some(),
-            element: node.alias.clone(),
-            property: p.name.clone(),
-        }));
+        columns.extend(node_columns(node, &prefix, catalog)?);
+        for e in g.edges.iter().filter(|e| e.source.node_alias == alias) {
+            let child = e.destination.node_alias.as_str();
+            let child_single = single_path && in_degree(child) <= 1;
+            let child_prefix = match (child_single, single_path) {
+                (true, _) => child.to_string(),
+                (false, true) => format!("{}_{child}", e.element.alias),
+                (false, false) => format!("{prefix}_{}_{child}", e.element.alias),
+            };
+            queue.push_back((child, child_prefix, child_single, depth + 1));
+        }
     }
     // プロパティを持つ edge は自身の列を出す（NO PROPERTIES の edge は node に inline され出力されない）
     for e in &g.edges {
@@ -81,6 +86,30 @@ pub fn expand_schema(g: &GraphModel) -> anyhow::Result<Vec<ExpandColumn>> {
     Ok(columns)
 }
 
+/// 1 つの node の列: プロパティ（名前のバイト順）、続いてプロパティに無い key 列
+fn node_columns(node: &Element, prefix: &str, catalog: &Catalog) -> anyhow::Result<Vec<ExpandColumn>> {
+    let column = |property: &str, ty: String, measure: bool| ExpandColumn {
+        name: format!("{prefix}_{property}"),
+        ty,
+        measure,
+        element: node.alias.clone(),
+        property: property.to_string(),
+    };
+    let mut properties: Vec<&Property> = node.properties.iter().collect();
+    properties.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut out: Vec<ExpandColumn> =
+        properties.iter().map(|p| column(&p.name, p.ty.clone(), p.measure_type.is_some())).collect();
+    for key in node.key.iter().filter(|k| !node.properties.iter().any(|p| p.name.eq_ignore_ascii_case(k))) {
+        let ty = catalog
+            .table(&node.dataset, &node.table)
+            .and_then(|cols| cols.iter().find(|c| c.name.eq_ignore_ascii_case(key)))
+            .map(|c| c.ty.clone())
+            .ok_or_else(|| anyhow::anyhow!("key column {key} not found in {}.{}", node.dataset, node.table))?;
+        out.push(column(key, ty, false));
+    }
+    Ok(out)
+}
+
 /// GRAPH_EXPAND を含むクエリの書き換え結果
 #[derive(Debug, Clone)]
 pub struct Rewritten {
@@ -90,7 +119,8 @@ pub struct Rewritten {
 }
 
 /// GRAPH_EXPAND を含まなければ None。
-pub fn rewrite(sql: &str, root: &AstNode, graphs: &[GraphModel]) -> Result<Option<Rewritten>, SqlError> {
+pub fn rewrite(sql: &str, root: &AstNode, catalog: &Catalog) -> Result<Option<Rewritten>, SqlError> {
+    let graphs = &catalog.graphs;
     let mut tvfs = Vec::new();
     find_all(root, &|n| n.kind() == "ASTTVF" && callee_is(sql, n, "graph_expand"), &mut tvfs);
     if tvfs.is_empty() {
@@ -114,7 +144,11 @@ pub fn rewrite(sql: &str, root: &AstNode, graphs: &[GraphModel]) -> Result<Optio
             .then(|| (parts[parts.len() - 2], parts[parts.len() - 1]))
             .and_then(|(ds, name)| graphs.iter().find(|g| g.dataset == ds && g.name.eq_ignore_ascii_case(name)))
             .ok_or_else(|| SqlError { message: format!("Property graph not found: {path}"), offset: lit_offset })?;
-        let columns = expand_schema(graph).map_err(|e| SqlError { message: e.to_string(), offset: span.start })?;
+        let callee = tvf.children().first().and_then(|c| c.text(sql)).unwrap_or("graph_expand");
+        let columns = expand_schema(graph, catalog).map_err(|e| SqlError {
+            message: format!("Invalid table-valued function {callee} {e}"),
+            offset: span.start,
+        })?;
         let name = format!("__ge{i}");
         let len = span.end - span.start;
         if name.len() > len {
@@ -124,13 +158,9 @@ pub fn rewrite(sql: &str, root: &AstNode, graphs: &[GraphModel]) -> Result<Optio
         tables.push((name, graph.dataset.clone(), graph.name.clone(), columns));
     }
 
-    let all_cols = |measure_only: bool| -> HashSet<String> {
-        tables
-            .iter()
-            .flat_map(|(_, _, _, cols)| cols.iter().filter(move |c| c.measure || !measure_only).map(|c| c.name.to_ascii_lowercase()))
-            .collect()
-    };
-    let (measures, expanded) = (all_cols(true), all_cols(false));
+    let all_cols = tables.iter().flat_map(|(_, _, _, cols)| cols);
+    let measures: HashSet<String> = all_cols.clone().filter(|c| c.measure).map(|c| c.name.to_ascii_lowercase()).collect();
+    let expanded: HashMap<String, String> = all_cols.map(|c| (c.name.to_ascii_lowercase(), c.ty.clone())).collect();
     check_measure_usage(sql, root, 0, &measures, &expanded, &mut edits)?;
 
     edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
@@ -150,7 +180,7 @@ fn check_measure_usage(
     node: &AstNode,
     select_start: usize,
     measures: &HashSet<String>,
-    expanded: &HashSet<String>,
+    expanded: &HashMap<String, String>,
     edits: &mut Vec<(Range<usize>, String)>,
 ) -> Result<(), SqlError> {
     if node.kind() == "ASTFunctionCall" && callee_is(sql, node, "agg") {
@@ -158,15 +188,19 @@ fn check_measure_usage(
         let range = callee.byte_range().expect("callee has a location");
         for arg in &node.children()[1..] {
             // GRAPH_EXPAND の非 measure 列を渡したときだけここで弾く。未知の名前は analyzer に任せる
-            // （BigQuery と同じ "Unrecognized name" を位置つきで返させるため）
+            // （BigQuery と同じ "Unrecognized name" を位置つきで返させるため）。
+            // BigQuery は AGG の呼び出し位置（golden `expand_agg_non_measure` では `agg(` の [3:3]）で報告する
             let name = (arg.kind() == "ASTPathExpression").then(|| path_last(sql, arg)).flatten();
-            let non_measure_expand_col = name.as_ref().is_some_and(|c| expanded.contains(c) && !measures.contains(c));
-            if non_measure_expand_col || (arg.kind() != "ASTPathExpression") {
-                return Err(SqlError {
-                    message: "AGG requires a MEASURE argument (a measure column returned by GRAPH_EXPAND)".into(),
-                    offset: arg.byte_range().map_or(range.start, |r| r.start),
-                });
-            }
+            let found = match name {
+                Some(c) if measures.contains(&c) => continue,
+                Some(c) => match expanded.get(&c) {
+                    Some(ty) => format!("Argument types: {ty} Signature: AGG(MEASURE<T1>) Argument 1: expected MEASURE<T1>, found {ty}"),
+                    None => continue,
+                },
+                // 列以外の式は型を付けずに拒否する（BigQuery は式の型を found に出す）
+                None => "Signature: AGG(MEASURE<T1>) Argument 1: expected MEASURE<T1>".to_string(),
+            };
+            return Err(SqlError { message: format!("No matching signature for aggregate function AGG {found}"), offset: node.byte_range().map_or(range.start, |r| r.start) });
         }
         edits.push((range, "max".into()));
         return Ok(());

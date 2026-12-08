@@ -1,0 +1,6 @@
+{
+  "case": "expand_roots_sorted",
+  "ok": false,
+  "error": "Invalid table-valued function graph_expand The graph has multiple root node tables (2), but no start_node was provided. Please specify a start_node. Root node tables found: Ar, Zr. at [2:6]",
+  "schema": null
+}

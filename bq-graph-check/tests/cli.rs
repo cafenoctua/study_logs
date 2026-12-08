@@ -75,7 +75,7 @@ fn json_output_matches_bigquery_golden_for_every_case() {
         .filter_map(|e| e.ok()?.path().file_name()?.to_str().map(str::to_string))
         .filter(|n| n.ends_with(".sql"))
         // 既知差分（README の表）と、検証用 graph（scripts/setup_bq.sql）が要る case は golden_cases.rs で照合する
-        .filter(|n| !common::is_known_gap(n.trim_end_matches(".sql")))
+        .filter(|n| !common::is_known_gap(n.trim_end_matches(".sql")) && !common::needs_setup_graphs(n.trim_end_matches(".sql")))
         .collect();
     names.sort();
     let paths: Vec<String> = names.iter().map(|n| format!("cases/{n}")).collect();

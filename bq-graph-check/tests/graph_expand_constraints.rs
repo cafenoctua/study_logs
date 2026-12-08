@@ -1,11 +1,6 @@
-//! GRAPH_EXPAND の入力制約（BigQuery ドキュメント記載）。期待値はドキュメントの仕様から置いている。
-//!
-//! 実 graph（scripts/setup_bq.sql）で dry run した golden との照合は tests/golden_cases.rs にある。
-//! そこで分かった BigQuery との差（cafenoctua/notes#95）:
-//! - TWO_ROOTS の DDL は BigQuery では無効（measure の式が列 amount を直接参照している）。
-//!   amount をプロパティにした graph では、BigQuery も拒否するが文面は "at least one valid edge"
-//! - IN_DEGREE_2 は BigQuery では root が 2 つのエラーが先に出る。root が 1 つなら入次数 2 は受け付けられる
-//! - 非 measure 列への AGG は BigQuery も拒否するが、文面（No matching signature）と位置が違う
+//! GRAPH_EXPAND の入力制約。文面は scripts/setup_bq.sql の graph で取った dry run の golden
+//! （expand_two_roots / expand_in_degree2 / expand_agg_non_measure、tests/golden_cases.rs で完全一致を照合）に合わせている。
+//! ここではインラインの DDL（graph 名と位置が golden と違う）で、同じ規則が働くことを確かめる（cafenoctua/notes#140）。
 mod common;
 use bq_graph_check::check;
 
@@ -17,7 +12,7 @@ fn catalog_with(ddl: &str) -> bq_graph_check::Catalog {
 
 const TWO_ROOTS: &str = "create property graph dbt_graph_verify.g2
 node tables (
-  dbt_graph_verify.stg_orders as Orders key (order_id) properties (order_id, measure(sum(amount)) as total),
+  dbt_graph_verify.stg_orders as Orders key (order_id) properties (order_id, amount, measure(sum(amount)) as total),
   dbt_graph_verify.stg_customers as Customer key (customer_id) properties (customer_id)
 )";
 
@@ -40,14 +35,14 @@ edge tables (
 fn graph_expand_rejects_graph_with_two_root_nodes() {
     let v = check("select agg(Orders_total) as t from graph_expand('dbt_graph_verify.g2')", &catalog_with(TWO_ROOTS));
     common::assert_rejected(&v);
-    assert!(v.error.unwrap().contains("exactly one root"));
+    assert!(v.error.unwrap().contains("Graph must have at least one valid edge if there are multiple node tables"));
 }
 
 #[test]
-fn graph_expand_rejects_node_with_in_degree_two() {
+fn graph_expand_asks_for_start_node_when_graph_has_multiple_roots() {
     let v = check("select Customer_customer_id from graph_expand('dbt_graph_verify.g3')", &catalog_with(IN_DEGREE_2));
     common::assert_rejected(&v);
-    assert!(v.error.unwrap().contains("in-degree at most 1"));
+    assert!(v.error.unwrap().contains("Root node tables found: Orders, Orders2."));
 }
 
 #[test]
@@ -57,5 +52,16 @@ fn agg_over_non_measure_column_is_rejected() {
         &common::catalog_with_graph(),
     );
     common::assert_rejected(&v);
-    assert!(v.error.unwrap().contains("AGG requires a MEASURE"));
+    assert_eq!(
+        v.error.unwrap(),
+        "No matching signature for aggregate function AGG Argument types: NUMERIC Signature: AGG(MEASURE<T1>) Argument 1: expected MEASURE<T1>, found NUMERIC at [1:8]"
+    );
+}
+
+#[test]
+fn measure_over_column_that_is_not_a_property_is_rejected() {
+    // amount はプロパティでないので、measure の式から参照できない
+    let ddl = TWO_ROOTS.replace("order_id, amount, measure", "order_id, measure");
+    let v = check(&ddl, &common::catalog());
+    assert_eq!(v.error.as_deref(), Some("Columns are not supported in graph measure property expressions at [3:90]"));
 }

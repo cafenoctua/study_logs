@@ -1,0 +1,47 @@
+{
+  "case": "expand_diamond_tail",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "R_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "A_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "B_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "AToH_H_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "AToH_H_customer_name",
+      "type": "STRING"
+    },
+    {
+      "name": "C_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "AToH_H_HToT_T_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "CToH_H_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "CToH_H_customer_name",
+      "type": "STRING"
+    },
+    {
+      "name": "CToH_H_HToT_T_customer_id",
+      "type": "INTEGER"
+    }
+  ]
+}

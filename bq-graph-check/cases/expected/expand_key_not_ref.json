@@ -1,0 +1,23 @@
+{
+  "case": "expand_key_not_ref",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "Ord_z_amt",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "Ord_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Cust_z_name",
+      "type": "STRING"
+    },
+    {
+      "name": "Cust_customer_id",
+      "type": "INTEGER"
+    }
+  ]
+}

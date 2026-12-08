@@ -51,3 +51,96 @@ edge tables (
     source key (customer_id) references CustB (customer_id)
     destination key (customer_id) references Hub (customer_id) no properties
 );
+
+-- ここから cafenoctua/notes#140: GRAPH_EXPAND の展開規則（列の並び・命名・key 列）を dry run で確かめるための graph（ge2_*）
+
+-- 列の並び: node は root からの幅優先（同じ深さは edge の宣言順）、node 内のプロパティは名前のバイト順（大文字が先）
+create property graph if not exists dbt_graph_verify.ge2_order
+node tables (
+  dbt_graph_verify.stg_orders as Root key (order_id) properties (order_id, customer_id as B_upper, amount as a_lower),
+  dbt_graph_verify.stg_customers as Leaf key (customer_id) properties (customer_id),
+  dbt_graph_verify.stg_customers as Xa key (customer_id) properties (customer_id),
+  dbt_graph_verify.stg_customers as Yb key (customer_id) properties (customer_id)
+)
+edge tables (
+  dbt_graph_verify.stg_orders as RootToYb key (order_id)
+    source key (order_id) references Root (order_id)
+    destination key (customer_id) references Yb (customer_id) no properties,
+  dbt_graph_verify.stg_customers as YbToLeaf key (customer_id)
+    source key (customer_id) references Yb (customer_id)
+    destination key (customer_id) references Leaf (customer_id) no properties,
+  dbt_graph_verify.stg_orders as RootToXa key (order_id)
+    source key (order_id) references Root (order_id)
+    destination key (customer_id) references Xa (customer_id) no properties
+);
+
+-- 入次数 2 の H は経路ごとに展開され、列名は edge 名つき（AToH_H_*, CToH_H_*）。H の子 T も経路ごとに AToH_H_HToT_T_* になる
+create property graph if not exists dbt_graph_verify.ge2_diamond_tail
+node tables (
+  dbt_graph_verify.stg_orders as R key (order_id) properties (order_id),
+  dbt_graph_verify.stg_customers as A key (customer_id) properties (customer_id),
+  dbt_graph_verify.stg_customers as B key (customer_id) properties (customer_id),
+  dbt_graph_verify.stg_customers as C key (customer_id) properties (customer_id),
+  dbt_graph_verify.stg_customers as H key (customer_id) properties (customer_id, customer_name),
+  dbt_graph_verify.stg_customers as T key (customer_id) properties (customer_id)
+)
+edge tables (
+  dbt_graph_verify.stg_orders as RToA key (order_id)
+    source key (order_id) references R (order_id)
+    destination key (customer_id) references A (customer_id) no properties,
+  dbt_graph_verify.stg_orders as RToB key (order_id)
+    source key (order_id) references R (order_id)
+    destination key (customer_id) references B (customer_id) no properties,
+  dbt_graph_verify.stg_customers as BToC key (customer_id)
+    source key (customer_id) references B (customer_id)
+    destination key (customer_id) references C (customer_id) no properties,
+  dbt_graph_verify.stg_customers as AToH key (customer_id)
+    source key (customer_id) references A (customer_id)
+    destination key (customer_id) references H (customer_id) no properties,
+  dbt_graph_verify.stg_customers as CToH key (customer_id)
+    source key (customer_id) references C (customer_id)
+    destination key (customer_id) references H (customer_id) no properties,
+  dbt_graph_verify.stg_customers as HToT key (customer_id)
+    source key (customer_id) references H (customer_id)
+    destination key (customer_id) references T (customer_id) no properties
+);
+
+-- プロパティに含まれない key 列は、プロパティ（バイト順）のあとに <node>_<key> として出る
+create property graph if not exists dbt_graph_verify.ge2_hidden_key
+node tables (
+  dbt_graph_verify.stg_orders as Ord key (order_id) properties (customer_id as z_cust),
+  dbt_graph_verify.stg_customers as Cust key (customer_id) properties (customer_name as z_name)
+)
+edge tables (
+  dbt_graph_verify.stg_orders as OrdToCust key (order_id)
+    source key (order_id) references Ord (order_id)
+    destination key (customer_id) references Cust (customer_id) no properties
+);
+
+-- edge が参照する node の列（customer_id）は key でなければ出ない（出るのは key の order_id）
+create property graph if not exists dbt_graph_verify.ge2_hidden_ref
+node tables (
+  dbt_graph_verify.stg_orders as Ord key (order_id) properties (amount as z_amt),
+  dbt_graph_verify.stg_customers as Cust key (customer_id) properties (customer_name as z_name)
+)
+edge tables (
+  dbt_graph_verify.stg_orders as OrdToCust key (order_id)
+    source key (customer_id) references Ord (customer_id)
+    destination key (customer_id) references Cust (customer_id) no properties
+);
+
+-- root が複数のエラーで、root 名は宣言順（Zr, Ar）ではなく名前順（Ar, Zr）で並ぶ
+create property graph if not exists dbt_graph_verify.ge2_roots_order
+node tables (
+  dbt_graph_verify.stg_orders as Zr key (order_id) properties (order_id),
+  dbt_graph_verify.stg_customers as Mid key (customer_id) properties (customer_id),
+  dbt_graph_verify.stg_orders as Ar key (order_id) properties (order_id)
+)
+edge tables (
+  dbt_graph_verify.stg_orders as ZrToMid key (order_id)
+    source key (order_id) references Zr (order_id)
+    destination key (customer_id) references Mid (customer_id) no properties,
+  dbt_graph_verify.stg_orders as ArToMid key (order_id)
+    source key (order_id) references Ar (order_id)
+    destination key (customer_id) references Mid (customer_id) no properties
+);
