@@ -175,3 +175,23 @@ fn query_mentioning_create_property_graph_in_comment_is_not_graph_ddl() {
     assert_eq!(kinds, ["graph_ddl", "query"], "{report}");
     assert_eq!(o.status.code(), Some(0), "{report}");
 }
+
+#[test]
+fn catalog_option_accepts_bq_schema_cache_directory() {
+    // `--catalog` にディレクトリを渡すと `bq show --schema` のキャッシュ（<dir>/<dataset>/<table>.json）として読む
+    let o = run(&["check", "--catalog", "tests/fixtures/bq_schema", "cases/ddl_ok.sql", "cases/expand_ok.sql", "cases/match_ok.sql"]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", stdout(&o), String::from_utf8_lossy(&o.stderr));
+}
+
+#[test]
+fn project_option_sets_project_for_bq_schema_cache() {
+    // bq のスキーマには project が入らないので `--project` で渡す（GRAPH_NODE などの型表示に入る）
+    let o = run(&[
+        "check", "--catalog", "tests/fixtures/bq_schema", "--project", "example-project", "--format", "json",
+        "cases/ddl_ok.sql", "cases/match_bad_prop.sql",
+    ]);
+    assert_eq!(o.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    let message = report["files"][1]["error"]["message"].as_str().unwrap();
+    assert!(message.contains("GRAPH_NODE(`example-project`.dbt_graph_verify.shop_graph)"), "{message}");
+}

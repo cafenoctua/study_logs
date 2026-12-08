@@ -3,7 +3,6 @@
 //! - `compare`: cases/*.sql の判定を BigQuery dry run の golden と並べた表を出す
 mod cli;
 
-use bq_graph_check::Catalog;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,9 +18,13 @@ struct Args {
 enum Command {
     /// SQL ファイルを判定する。`CREATE PROPERTY GRAPH` を含むファイルは先に graph として登録する
     Check {
-        /// テーブル定義（dataset -> table -> columns の JSON）
+        /// テーブル定義。JSON ファイル（dataset -> table -> columns）か、
+        /// `bq show --schema` のキャッシュのディレクトリ（<dir>/<dataset>/<table>.json。scripts/fetch_schema.sh で作る）
         #[arg(long)]
         catalog: PathBuf,
+        /// BigQuery の project ID（catalog の値を上書きする。キャッシュのディレクトリには project が入らないので必要なら指定）
+        #[arg(long)]
+        project: Option<String>,
         /// graph DDL として先に登録するファイル（内容による自動判別に加えて明示したいとき。繰り返し指定可）
         #[arg(long = "graph", value_name = "DDL")]
         graphs: Vec<PathBuf>,
@@ -45,8 +48,12 @@ enum Command {
 
 fn main() -> ExitCode {
     let result = match Args::parse().command {
-        Command::Check { catalog, graphs, format, files } => (|| {
-            let report = cli::run_check(Catalog::from_json_file(&catalog).map_err(|e| anyhow::anyhow!("{}: {e}", catalog.display()))?, &graphs, &files)?;
+        Command::Check { catalog, project, graphs, format, files } => (|| {
+            let mut catalog = cli::load_catalog(&catalog).map_err(|e| anyhow::anyhow!("{}: {e:#}", catalog.display()))?;
+            if project.is_some() {
+                catalog.project = project;
+            }
+            let report = cli::run_check(catalog, &graphs, &files)?;
             print!("{}", cli::render(&report, format)?);
             Ok(if report.ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
         })(),

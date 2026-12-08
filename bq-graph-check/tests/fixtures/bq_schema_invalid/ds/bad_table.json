@@ -1,0 +1,1 @@
+[{"name":"x","type":"RECORD","mode":"NULLABLE","fields":[{"name":"y","type":"NO_SUCH_TYPE"}]}]

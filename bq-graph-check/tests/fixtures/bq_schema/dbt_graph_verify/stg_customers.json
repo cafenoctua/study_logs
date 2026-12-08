@@ -1,0 +1,1 @@
+[{"name":"customer_id","type":"INTEGER","mode":"NULLABLE"},{"name":"customer_name","type":"STRING","mode":"NULLABLE","description":"顧客名"}]

@@ -72,6 +72,11 @@ fn file_report(path: &Path, kind: Kind, verdict: Verdict) -> FileReport {
     }
 }
 
+/// `--catalog` を読む。ディレクトリなら `bq show --schema` のキャッシュ、ファイルなら catalog.json 形式。
+pub fn load_catalog(path: &Path) -> anyhow::Result<Catalog> {
+    if path.is_dir() { bq_graph_check::catalog_input::load_bq_schema_dir(path) } else { Catalog::from_json_file(path) }
+}
+
 /// graph DDL（`graphs` と、`files` のうち構文木が `CREATE PROPERTY GRAPH` 文のもの）を先に登録してから、
 /// 残りのファイルを判定する。結果は `graphs`、`files` の順に引数どおり並べる。
 pub fn run_check(mut catalog: Catalog, graphs: &[PathBuf], files: &[PathBuf]) -> anyhow::Result<Report> {
