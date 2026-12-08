@@ -30,9 +30,22 @@ pub struct GoldenColumn {
     pub ty: String,
 }
 
+/// golden を読む。エラー文中の `<project>`（dryrun.sh が置き換えたもの）は catalog.json の project に戻す
 pub fn golden(name: &str) -> Golden {
     let path = root().join("cases/expected").join(format!("{name}.json"));
-    serde_json::from_str(&std::fs::read_to_string(path).expect("golden")).expect("golden json")
+    let mut g: Golden = serde_json::from_str(&std::fs::read_to_string(path).expect("golden")).expect("golden json");
+    let catalog = catalog();
+    g.error = g.error.map(|e| catalog.localize_golden(&e));
+    g
+}
+
+/// 判定（OK / NG）が BigQuery と食い違う既知差分（tests/golden_cases.rs で `#[ignore]`、README の既知差分の表）
+pub const KNOWN_VERDICT_GAPS: &[&str] = &["ddl_measure_non_property", "expand_in_degree2_one_root"];
+/// 判定は合うが、文面か位置が BigQuery と違う既知差分
+pub const KNOWN_MESSAGE_GAPS: &[&str] = &["expand_agg_non_measure", "expand_two_roots", "expand_in_degree2"];
+
+pub fn is_known_gap(name: &str) -> bool {
+    KNOWN_VERDICT_GAPS.contains(&name) || KNOWN_MESSAGE_GAPS.contains(&name)
 }
 
 /// BigQuery API の旧型名を GoogleSQL の型名にそろえる
@@ -74,12 +87,7 @@ pub fn catalog_with_graph() -> Catalog {
 pub fn catalog_with_setup_graphs() -> Catalog {
     let mut c = catalog_with_graph();
     let setup = std::fs::read_to_string(root().join("scripts/setup_bq.sql")).expect("setup_bq.sql");
-    for stmt in setup.split(';') {
-        let ddl: String = stmt.lines().filter(|l| !l.trim_start().starts_with("--")).collect::<Vec<_>>().join("\n");
-        if !ddl.trim().is_empty() {
-            c.add_graph_ddl(&ddl).unwrap_or_else(|e| panic!("setup ddl registers: {e}\n{ddl}"));
-        }
-    }
+    c.add_graph_ddl_script(&setup).unwrap_or_else(|e| panic!("setup ddl registers: {e}"));
     c
 }
 

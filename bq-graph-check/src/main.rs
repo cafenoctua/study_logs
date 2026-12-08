@@ -1,32 +1,69 @@
-//! 薄い CLI: cases/*.sql をローカルで判定し、BigQuery dry run の golden と並べて表示する。
-use bq_graph_check::{check, Catalog};
-use std::path::Path;
-use std::time::Instant;
+//! bq-graph-check の CLI。
+//! - `check`: SQL ファイルをローカルで判定する（エラーがあれば exit 1、入力の読み込み失敗などは exit 2）
+//! - `compare`: cases/*.sql の判定を BigQuery dry run の golden と並べた表を出す
+mod cli;
 
-fn main() -> anyhow::Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut catalog = Catalog::from_json_file(&root.join("catalog.json"))?;
-    let t0 = Instant::now();
-    catalog.add_graph_ddl(&std::fs::read_to_string(root.join("cases/ddl_ok.sql"))?)?;
-    println!("graph 登録: {:?}\n", t0.elapsed());
-    println!("| case | local | BigQuery dry run | 判定一致 | 位置一致 | local 時間 |");
-    println!("|---|---|---|---|---|---|");
-    let mut cases: Vec<_> = std::fs::read_dir(root.join("cases"))?.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "sql")).collect();
-    cases.sort();
-    for path in cases {
-        let name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let sql = std::fs::read_to_string(&path)?;
-        let t = Instant::now();
-        let v = check(&sql, &catalog);
-        let elapsed = t.elapsed();
-        let golden: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join(format!("cases/expected/{name}.json")))?)?;
-        let g_ok = golden["ok"].as_bool().unwrap_or(false);
-        let g_err = golden["error"].as_str().unwrap_or("");
-        let local = if v.ok { "OK".to_string() } else { format!("NG: {}", v.error.clone().unwrap_or_default()) };
-        let bq = if g_ok { "OK".to_string() } else { format!("NG: {g_err}") };
-        let pos = |s: &str| s.rsplit_once("at [").map(|(_, p)| p.trim_end_matches(']').to_string());
-        let same_pos = if v.ok && g_ok { "-".into() } else if pos(v.error.as_deref().unwrap_or("")) == pos(g_err) { "✅".to_string() } else { "❌".to_string() };
-        println!("| {name} | {} | {} | {} | {same_pos} | {:.1?} |", local.replace('|', "\\|"), bq.replace('|', "\\|"), if v.ok == g_ok { "✅" } else { "❌" }, elapsed);
-    }
-    Ok(())
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(version, about = "BigQuery Graph / Measures をローカルで静的解析する")]
+struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// SQL ファイルを判定する。`CREATE PROPERTY GRAPH` を含むファイルは先に graph として登録する
+    Check {
+        /// テーブル定義。JSON ファイル（dataset -> table -> columns）か、
+        /// `bq show --schema` のキャッシュのディレクトリ（<dir>/<dataset>/<table>.json。scripts/fetch_schema.sh で作る）
+        #[arg(long)]
+        catalog: PathBuf,
+        /// BigQuery の project ID（catalog の値を上書きする。キャッシュのディレクトリには project が入らないので必要なら指定）
+        #[arg(long)]
+        project: Option<String>,
+        /// graph DDL として先に登録するファイル（内容による自動判別に加えて明示したいとき。繰り返し指定可）
+        #[arg(long = "graph", value_name = "DDL")]
+        graphs: Vec<PathBuf>,
+        /// 出力形式
+        #[arg(long, value_enum, default_value = "human")]
+        format: cli::Format,
+        /// 判定する SQL ファイル
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// cases/*.sql の判定を BigQuery dry run の golden（cases/expected/）と並べて表示する
+    Compare {
+        /// テーブル定義（既定: このクレートの catalog.json）
+        #[arg(long)]
+        catalog: Option<PathBuf>,
+        /// ケースのディレクトリ（既定: このクレートの cases/）
+        #[arg(long)]
+        cases: Option<PathBuf>,
+    },
+}
+
+fn main() -> ExitCode {
+    let result = match Args::parse().command {
+        Command::Check { catalog, project, graphs, format, files } => (|| {
+            let mut catalog = cli::load_catalog(&catalog).map_err(|e| anyhow::anyhow!("{}: {e:#}", catalog.display()))?;
+            if project.is_some() {
+                catalog.project = project;
+            }
+            let report = cli::run_check(catalog, &graphs, &files)?;
+            print!("{}", cli::render(&report, format)?);
+            Ok(if report.ok { ExitCode::SUCCESS } else { ExitCode::from(1) })
+        })(),
+        Command::Compare { catalog, cases } => {
+            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            cli::run_compare(&catalog.unwrap_or_else(|| root.join("catalog.json")), &cases.unwrap_or_else(|| root.join("cases"))).map(|()| ExitCode::SUCCESS)
+        }
+    };
+    result.unwrap_or_else(|e: anyhow::Error| {
+        eprintln!("error: {e:#}");
+        ExitCode::from(2)
+    })
 }

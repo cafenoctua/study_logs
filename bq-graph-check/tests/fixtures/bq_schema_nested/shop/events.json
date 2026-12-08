@@ -1,0 +1,22 @@
+[
+  {"name": "event_id", "type": "INTEGER", "mode": "REQUIRED"},
+  {"name": "user", "type": "RECORD", "mode": "NULLABLE", "fields": [
+    {"name": "id", "type": "INTEGER", "mode": "NULLABLE"},
+    {"name": "name", "type": "STRING", "mode": "NULLABLE"}
+  ]},
+  {"name": "tags", "type": "STRING", "mode": "REPEATED"},
+  {"name": "items", "type": "RECORD", "mode": "REPEATED", "fields": [
+    {"name": "sku", "type": "STRING", "mode": "NULLABLE"},
+    {"name": "price", "type": "NUMERIC", "mode": "NULLABLE"},
+    {"name": "options", "type": "STRUCT", "mode": "REPEATED", "fields": [
+      {"name": "key", "type": "STRING"},
+      {"name": "value", "type": "STRING"}
+    ]}
+  ]},
+  {"name": "active", "type": "RANGE", "mode": "NULLABLE", "rangeElementType": {"type": "DATE"}},
+  {"name": "location", "type": "GEOGRAPHY", "mode": "NULLABLE"},
+  {"name": "duration", "type": "INTERVAL", "mode": "NULLABLE"},
+  {"name": "at_time", "type": "TIME", "mode": "NULLABLE"},
+  {"name": "flag", "type": "BOOLEAN", "mode": "NULLABLE"},
+  {"name": "score", "type": "FLOAT", "mode": "NULLABLE"}
+]

@@ -1,6 +1,9 @@
 //! BigQuery Graph / Measures をローカルで静的解析するスパイク。
+pub mod catalog_input;
+pub mod feature_selfcheck;
 pub mod graph_expand;
 pub mod graph_model;
+pub mod sql_type;
 
 use graph_model::GraphModel;
 use serde::Deserialize;
@@ -17,6 +20,10 @@ pub struct Column {
 /// dataset -> table -> columns
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Catalog {
+    /// BigQuery の project ID（任意）。指定すると `project.dataset.table` でも引け、
+    /// GRAPH_NODE などの型表示に BigQuery と同じく project 名が入る。
+    #[serde(default)]
+    pub project: Option<String>,
     #[serde(flatten)]
     pub datasets: BTreeMap<String, BTreeMap<String, Vec<Column>>>,
     /// add_graph_ddl で登録した property graph
@@ -25,7 +32,9 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    /// テーブル定義を読み込む。起動時の自己診断も兼ね、エンジンで measure DDL を有効化できなければ止める。
     pub fn from_json_file(path: &Path) -> anyhow::Result<Self> {
+        feature_selfcheck::measure_ddl_feature()?;
         Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
     }
 
@@ -49,6 +58,27 @@ impl Catalog {
         Ok(())
     }
 
+    /// `;` 区切りで複数の `CREATE PROPERTY GRAPH` を並べたスクリプト（scripts/setup_bq.sql など）を順に登録する。
+    /// 行頭が `--` の行はコメントとして読み飛ばす。
+    pub fn add_graph_ddl_script(&mut self, script: &str) -> anyhow::Result<()> {
+        for stmt in script.split(';') {
+            let ddl: String = stmt.lines().filter(|l| !l.trim_start().starts_with("--")).collect::<Vec<_>>().join("\n");
+            if !ddl.trim().is_empty() {
+                self.add_graph_ddl(&ddl).map_err(|e| anyhow::anyhow!("{e}\n{ddl}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// golden（scripts/dryrun.sh が project ID を `<project>` に置き換えて保存したもの）の文面を、
+    /// このカタログの project に戻す。project がなければそのまま。
+    pub fn localize_golden(&self, golden_text: &str) -> String {
+        match &self.project {
+            Some(p) => golden_text.replace("<project>", p),
+            None => golden_text.to_string(),
+        }
+    }
+
     pub fn table(&self, dataset: &str, table: &str) -> Option<&[Column]> {
         self.datasets.get(dataset)?.get(table).map(Vec::as_slice)
     }
@@ -61,13 +91,14 @@ pub struct Verdict {
     pub schema: Option<Vec<Column>>,
 }
 
-/// BigQuery Graph / Measures に必要だが、GoogleSQL の「リリース済み最大セット」に入っていない機能。
-/// 値はエンジン（googlesql-wasm v0.4.0 / native-ffi-v0.1.3）内部の LanguageFeature の wire 値。
-/// 注意: 上流の options.proto では FEATURE_SQL_GRAPH_MEASURE_DDL = 14125 だが、同梱エンジンでは
-/// 14126 で効く（14100..14140 を 1 つずつ有効化して実測。googlesql-wasm v0.4.0 の生成バインディングでも FeatureSqlGraphMeasureDdl = 14126）。エンジン更新で変わりうる。
-const EXTRA_LANGUAGE_FEATURES: &[i32] = &[
-    14126, // FEATURE_SQL_GRAPH_MEASURE_DDL（同梱エンジンでの実測値）
-];
+/// 文そのものが `CREATE [OR REPLACE] PROPERTY GRAPH` かを構文木で判定する（コメントや文字列中の文言には反応しない）。
+/// 構文エラーで parse できないものは graph DDL とみなさない（クエリとして解析され、エラーが報告される）。
+pub fn is_graph_ddl(sql: &str) -> bool {
+    new_module()
+        .ok()
+        .and_then(|mut m| m.parse_statement(sql).ok())
+        .is_some_and(|p| p.root().kind() == "ASTCreatePropertyGraphStatement")
+}
 
 pub fn check(sql: &str, catalog: &Catalog) -> Verdict {
     let result = (|| -> Result<Vec<Column>, LocalError> {
@@ -192,19 +223,40 @@ fn collect_column_refs<'a>(node: &'a googlesql::AstNode, out: &mut Vec<&'a googl
 }
 
 /// check 内部のエラー（BigQuery 形式に整形済みのメッセージ）
+#[derive(Debug)]
 struct LocalError(String);
 
-impl From<googlesql::Error> for LocalError {
-    fn from(e: googlesql::Error) -> Self {
-        Self(bigquery_style_message(&e.to_string()))
+impl std::fmt::Display for LocalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
-/// BigQuery に合わせた設定の GoogleSQL エンジン
-fn new_module() -> Result<googlesql::Module, googlesql::Error> {
+impl std::error::Error for LocalError {}
+
+impl From<googlesql::Error> for LocalError {
+    fn from(e: googlesql::Error) -> Self {
+        // GoogleSQL 自身のエラーは Display に付く `googlesql error: ` を落とし、本文だけを使う
+        let message = match e {
+            googlesql::Error::GoogleSql(sql_error) => sql_error.to_string(),
+            other => other.to_string(),
+        };
+        Self(bigquery_style_message(&message))
+    }
+}
+
+/// BigQuery に合わせた設定の GoogleSQL エンジン。measure DDL の機能 ID は起動時の自己診断で決めた値を使う。
+fn new_module() -> Result<googlesql::Module, LocalError> {
+    let feature = feature_selfcheck::measure_ddl_feature().map_err(|e| LocalError(e.to_string()))?;
+    Ok(new_module_with(&[feature])?)
+}
+
+/// BigQuery に合わせた設定の GoogleSQL エンジン。`extra_features` は最大セット外で追加有効化する
+/// `LanguageFeature` の wire 値（BigQuery Graph / Measures 用。feature_selfcheck 参照）。
+pub(crate) fn new_module_with(extra_features: &[i32]) -> Result<googlesql::Module, googlesql::Error> {
     let mut module = googlesql::Module::new()?;
     module.set_product_mode(googlesql::ProductMode::External);
-    module.enable_additional_language_features_raw(EXTRA_LANGUAGE_FEATURES);
+    module.enable_additional_language_features_raw(extra_features);
     // GRAPH_TABLE は reservable keyword。予約しないと関数呼び出しとして読まれ MATCH で構文エラーになる
     module.reserve_all_reservable_keywords(true);
     Ok(module)
@@ -219,21 +271,7 @@ fn bigquery_style_message(message: &str) -> String {
 }
 
 pub(crate) fn to_column_type(ty: &str) -> googlesql::ColumnType {
-    use googlesql::ColumnType as T;
-    match ty {
-        "INT64" => T::Int64,
-        "STRING" => T::String,
-        "BOOL" => T::Bool,
-        "FLOAT64" => T::Float64,
-        "NUMERIC" => T::Numeric,
-        "BIGNUMERIC" => T::BigNumeric,
-        "DATE" => T::Date,
-        "DATETIME" => T::Datetime,
-        "TIMESTAMP" => T::Timestamp,
-        "BYTES" => T::Bytes,
-        "JSON" => T::Json,
-        other => panic!("unsupported column type in catalog: {other}"),
-    }
+    sql_type::parse(ty).unwrap_or_else(|e| panic!("unsupported column type in catalog: {e}"))
 }
 
 fn to_table_def(name: &str, columns: &[Column]) -> googlesql::TableDef {
@@ -247,8 +285,7 @@ fn to_table_def(name: &str, columns: &[Column]) -> googlesql::TableDef {
 }
 
 fn to_googlesql_catalog(catalog: &Catalog) -> googlesql::Catalog {
-    googlesql::Catalog {
-        catalogs: catalog
+    let datasets: Vec<googlesql::NamedCatalog> = catalog
             .datasets
             .iter()
             .map(|(dataset, tables)| googlesql::NamedCatalog {
@@ -264,9 +301,15 @@ fn to_googlesql_catalog(catalog: &Catalog) -> googlesql::Catalog {
                     ..Default::default()
                 },
             })
-            .collect(),
-        ..Default::default()
-    }
+            .collect();
+    // project があれば `dataset.x` に加えて `project.dataset.x` でも引けるようにする
+    // （graph の FullName が project 付きになり、GoogleSQL はそのパスで graph を引き直す）
+    let project = catalog.project.iter().map(|p| googlesql::NamedCatalog {
+        name: p.clone(),
+        catalog: googlesql::Catalog { catalogs: datasets.clone(), ..Default::default() },
+    });
+    let catalogs = project.chain(datasets.iter().cloned()).collect();
+    googlesql::Catalog { catalogs, ..Default::default() }
 }
 
 fn column_index(columns: &[Column], name: &str) -> u32 {
@@ -331,5 +374,10 @@ fn to_property_graph_def(g: &GraphModel, catalog: &Catalog) -> googlesql::Proper
         })
         .collect();
     // name_path を dataset.graph にする（vendor パッチで分割される）。FullName が dataset 付きでないと引き直しに失敗する
-    googlesql::PropertyGraphDef { name: format!("{}.{}", g.dataset, g.name), node_tables, edge_tables }
+    // project があれば project.dataset.graph にし、型表示を BigQuery の GRAPH_NODE(`project`.dataset.graph) にそろえる
+    let name = match &catalog.project {
+        Some(p) => format!("{p}.{}.{}", g.dataset, g.name),
+        None => format!("{}.{}", g.dataset, g.name),
+    };
+    googlesql::PropertyGraphDef { name, node_tables, edge_tables }
 }
