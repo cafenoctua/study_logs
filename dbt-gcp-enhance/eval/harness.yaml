@@ -1,16 +1,20 @@
 # Gemini の試行の設定（U6 notes#136）
-# uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> で、構成 × 問い × 段階 × 試行を回す。
+# uv run dbt-gcp-eval agents-sync --project <PROJECT_ID>        で構成ごとのデータエージェントを作る・直す
+# uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> --stage kc_off|kc_on で、構成 × 問い × 試行を回す
 # eval.attempts にある試行は飛ばす（何度流してもよい）。
 
 # Conversational Analytics API のロケーション（parent = projects/<PROJECT_ID>/locations/<location>）
 location: global
+
+# データエージェントの ID = <agent_id_prefix>-<構成の小文字>（例: dbt-gcp-c0）
+agent_id_prefix: dbt-gcp
 
 # ChatRequest.model。LATEST_GA_MODEL = プレビューでない最新のモデル（試行の間でモデルを揃えるため）
 model: LATEST_GA_MODEL
 # ChatRequest.thinking_mode（FAST / THINKING）。null なら指定しない
 thinking_mode: null
 
-# Gemini が流す BigQuery ジョブ1本あたりの課金バイトの上限（Context.options.datasource.big_query_max_billed_bytes）
+# Gemini が流す BigQuery ジョブ1本あたりの課金バイトの上限（エージェントの Context.options.datasource.big_query_max_billed_bytes）
 max_billed_bytes: 10737418240   # 10 GiB
 timeout_s: 300
 
@@ -19,18 +23,22 @@ trials: 3
 # 回す問い。会員が関係する G1・R1・R2 は、フェーズ B（CRM の投入と各構成の作り直し）のあとに足す
 questions: [K1, K2, G2, T1, T2]
 
+# エージェントの system instruction。業務の定義（売上・キャンセル・返品・タイムゾーン等）は書かない
+# （定義は Knowledge Catalog の業務用語集だけに置く。仮説 H5）
 system_instruction: |-
   あなたは EC サイトのデータを分析する BigQuery のアナリストです。
   渡されたテーブルとプロパティグラフだけを使い、GoogleSQL のクエリ1本で答えてください。
   結果の列名は、問いで指定された列名にしてください。
 
-# 問いの文の組み立て（{text} = specs/prompts_ja.yaml の text、{columns} = output_columns）
+# 問いの文の組み立て（{text_user} = specs/prompts_ja.yaml の text_user、{columns} = output_columns）
+# 人向けの text（業務の定義まで書いた文）は Gemini には渡さない
 prompt_template: |-
-  {text}
+  {text_user}
 
   結果の列: {columns}
 
-# 構成ごとの公開層（運用モデルの「公開範囲」）。staging と Vault の内部テーブルは渡さない
+# 構成ごとの公開層（運用モデルの「公開範囲」）。エージェントの datasource にはこれだけを入れる
+# staging と Vault の内部テーブルは渡さない。C0 には Graph を入れない
 # テーブルは `dataset.table`、Graph は `dataset.graph`（プロジェクトは --project）
 # TODO: dbt のモデル（M1〜M10）ができたら名前を埋める
 configs:
@@ -50,17 +58,19 @@ configs:
     tables: []          # c4_mart の Mart
     property_graphs: []
 
-# コンテキストの段階
-#   descriptions:
-#     none         … inline では何も足さない
-#     bigquery     … persist_docs で BigQuery に書いた description に任せる（inline では足さない）
-#     dbt_manifest … dbt の manifest.json の description を Schema / Field の description で渡す
-#   knowledge_catalog: 記録用（Knowledge Catalog への dbt の取り込みは dbt 側で行う。リクエストは変わらない）
-stages:
-  a:
-    descriptions: none
-    knowledge_catalog: false
-  b:
-    descriptions: bigquery   # 設計どおり persist_docs に任せる。inline でも渡すなら dbt_manifest にする
-    dbt_manifest: ../dbt/target/manifest.json
-    knowledge_catalog: true
+# 段階（H5: dbt の意味を Knowledge Catalog に入れると Gemini の正答率が上がるか）
+#   kc_off … Knowledge Catalog に dbt の意味がない。業務用語集も dbt のメタデータの取り込みもまだ作っていない
+#   kc_on  … 業務用語集（Terraform）と dbt のメタデータの取り込みを作ったあと
+# どちらもエージェント・問いの文は同じ。persist_docs で BigQuery に書いた dbt の description はどちらでも読める
+# リクエストで KC を切り替える項目はないので、流す順番で分ける: kc_off を全部流す → KC を作る → kc_on を流す
+# gemini-run は流す前に下の knowledge_catalog の状態を確かめ、段階と合わなければ止める
+stages: [kc_off, kc_on]
+
+# 段階の確かめに使う Knowledge Catalog のリソース（Terraform の値と揃える）
+knowledge_catalog:
+  dbt_entry_group:      # dbt のメタデータの取り込み先。kc_off ではエントリが0件、kc_on では1件以上
+    location: us
+    id: dbt-metadata-ingestion
+  glossary:             # 業務用語集。kc_off ではない、kc_on ではある
+    location: us
+    id: dbt-gcp-business

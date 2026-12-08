@@ -50,7 +50,7 @@ def test_wrong_answer_records_reason():
 
 def test_query_error_is_recorded_as_wrong():
     wh = FakeWarehouse().on("truth.truth_k1", K1_COLS, K1_ROWS).fail("broken", "Syntax error: Unexpected keyword")
-    row = Scorer(wh).score(Attempt("C0", "K1", 1, "a", "gemini", "SELECT broken FROM"))
+    row = Scorer(wh).score(Attempt("C0", "K1", 1, "kc_off", "gemini", "SELECT broken FROM"))
     assert row["correct"] is False
     assert row["reason"] == "クエリが失敗した" and "Syntax error" in row["error"]
     assert row["bytes_processed"] is None
@@ -58,7 +58,7 @@ def test_query_error_is_recorded_as_wrong():
 
 def test_empty_sql_is_wrong_without_running():
     wh = FakeWarehouse()
-    row = Scorer(wh).score(Attempt("C2", "R1", 1, "b", "gemini", ""))
+    row = Scorer(wh).score(Attempt("C2", "R1", 1, "kc_on", "gemini", ""))
     assert row["correct"] is False and row["reason"] == "SQL がない"
     assert wh.queries == []
 
@@ -78,7 +78,8 @@ def test_truth_is_fetched_once():
         ("C0", "Z9", 1, "n/a", "human"),
         ("C0", "K1", 0, "n/a", "human"),
         ("C0", "K1", 1, "n/a", "gemini"),
-        ("C0", "K1", 1, "a", "human"),
+        ("C0", "K1", 1, "kc_off", "human"),
+        ("C0", "K1", 1, "a", "gemini"),
         ("C0", "K1", 1, "n/a", "robot"),
     ],
 )
@@ -119,17 +120,17 @@ def test_cli_no_write_and_json(capsys):
     wh = warehouse()
     code = run_cli(
         ["score", "--project", "test-proj", "--config", "C3", "--question", "K1", "--answerer", "gemini",
-         "--stage", "b", "--trial", "3", "--sql", ANSWER_SQL, "--no-write", "--json"],
+         "--stage", "kc_on", "--trial", "3", "--sql", ANSWER_SQL, "--no-write", "--json"],
         wh,
     )
     assert code == 0 and wh.inserted == {}
     out = json.loads(capsys.readouterr().out)
-    assert out["attempt_key"] == "C3/K1/gemini/b/3" and out["correct"] is True
+    assert out["attempt_key"] == "C3/K1/gemini/kc_on/3" and out["correct"] is True
 
 
 def test_cli_gemini_requires_stage(capsys):
     code = run_cli(["score", "--project", "p", "--config", "C0", "--question", "K1", "--answerer", "gemini", "--sql", "SELECT 1"], warehouse())
-    assert code == 2 and "gemini の段階は a か b" in capsys.readouterr().err
+    assert code == 2 and "gemini の段階は kc_off か kc_on" in capsys.readouterr().err
 
 
 def test_cli_requires_project(monkeypatch, capsys):

@@ -15,7 +15,8 @@ from .sql_metrics import measure
 from .warehouse import QueryError, Warehouse
 
 ANSWERERS = ("human", "mf", "gemini")
-STAGES = ("a", "b", "n/a")
+GEMINI_STAGES = ("kc_off", "kc_on")
+STAGES = (*GEMINI_STAGES, "n/a")
 ATTEMPTS_TABLE = "eval.attempts"
 DDL_PATH = Path(__file__).resolve().parents[2] / "ddl" / "attempts.sql"
 
@@ -55,8 +56,8 @@ def validate(a: Attempt) -> None:
         raise ValueError(f"回答者は {', '.join(ANSWERERS)} のどれか: {a.answerer}")
     if a.trial < 1:
         raise ValueError(f"試行の番号は1以上: {a.trial}")
-    if a.answerer == "gemini" and a.context_stage not in ("a", "b"):
-        raise ValueError(f"gemini の段階は a か b: {a.context_stage}")
+    if a.answerer == "gemini" and a.context_stage not in GEMINI_STAGES:
+        raise ValueError(f"gemini の段階は {' か '.join(GEMINI_STAGES)}: {a.context_stage}")
     if a.answerer != "gemini" and a.context_stage != "n/a":
         raise ValueError(f"{a.answerer} の段階は n/a: {a.context_stage}")
 

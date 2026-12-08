@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS `${PROJECT_ID}.eval.attempts` (
   config STRING NOT NULL OPTIONS (description = '構成 C0〜C4'),
   question_id STRING NOT NULL OPTIONS (description = '問い K1〜R2'),
   trial INT64 NOT NULL OPTIONS (description = '試行の番号（1始まり）'),
-  context_stage STRING NOT NULL OPTIONS (description = 'Gemini のコンテキスト段階 a / b。人と mf は n/a'),
+  context_stage STRING NOT NULL OPTIONS (description = 'Gemini の段階 kc_off（Knowledge Catalog なし）/ kc_on（あり）。人と mf は n/a'),
   answerer STRING NOT NULL OPTIONS (description = '回答者 human / mf / gemini'),
   sql_text STRING OPTIONS (description = '回答の SQL（受け取ったまま）'),
   sql_sha256 STRING OPTIONS (description = 'sql_text の SHA-256'),
