@@ -1,0 +1,45 @@
+# フェーズ B（--vars '{phase_b: true}'）でだけ有効
+models:
+  - name: stg_crm_members
+    description: "CRM の会員。grain: 1行 = 1会員 ID"
+    columns:
+      - name: member_id
+        description: 会員 ID
+        data_tests:
+          - unique
+          - not_null
+      - name: email_hash
+        description: メールアドレスのハッシュ
+      - name: member_rank
+        description: 会員ランク（bronze / silver / gold / platinum）
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["bronze", "silver", "gold", "platinum"]
+      - name: registered_at
+        description: 会員登録の時刻
+
+  - name: stg_crm_member_devices
+    description: |
+      CRM の会員と端末の紐づけ。grain: 1行 = 1会員 × 1端末。
+      linked_at は紐づけが判明した時刻（あとから判明する紐づけは、端末の最後のイベントより後）
+    columns:
+      - name: member_device_id
+        description: キー（member_id|user_pseudo_id）
+        data_tests:
+          - unique
+          - not_null
+      - name: member_id
+        description: 会員 ID
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_crm_members')
+                field: member_id
+      - name: user_pseudo_id
+        description: 端末の ID（GA4 の user_pseudo_id）
+        data_tests:
+          - not_null
+      - name: linked_at
+        description: 紐づけが判明した時刻

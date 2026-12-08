@@ -1,0 +1,349 @@
+# C0/C1 で共有するスター（公開層）。model contract を enforced にし、主キーの制約（NOT ENFORCED）を付ける
+# grain は description の先頭と meta.grain に書く
+models:
+  - name: dim_date
+    description: "日付のディメンション。grain: 1行 = 1日（date_day）。2020-01-01〜2021-12-31"
+    config:
+      meta:
+        grain: [date_day]
+    constraints:
+      - type: primary_key
+        columns: [date_day]
+    columns:
+      - name: date_day
+        description: 日付
+        data_type: date
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: year
+        description: 年
+        data_type: int64
+      - name: quarter
+        description: 四半期（1〜4）
+        data_type: int64
+      - name: month
+        description: 月（1〜12）
+        data_type: int64
+      - name: year_month
+        description: 年月（YYYY-MM）
+        data_type: string
+      - name: week_start_date
+        description: その週の月曜日
+        data_type: date
+      - name: day_of_week
+        description: 曜日（1 = 日曜 〜 7 = 土曜）
+        data_type: int64
+      - name: day_of_week_name
+        description: 曜日の略称（Sun〜Sat）
+        data_type: string
+      - name: is_weekend
+        description: 土日か
+        data_type: bool
+
+  - name: dim_product
+    description: |
+      商品のディメンション（現在の状態）。grain: 1行 = 1商品（product_id）。
+      カテゴリ・定価は現在の値（訂正済み）。版ごとの値は dim_product_scd2 にある
+    config:
+      meta:
+        grain: [product_id]
+    constraints:
+      - type: primary_key
+        columns: [product_id]
+    columns:
+      - name: product_id
+        description: 商品 ID。GA4 の item_id と同じ値
+        data_type: string
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: product_name
+        description: 商品名
+        data_type: string
+      - name: category
+        description: 現在のカテゴリ
+        data_type: string
+        data_tests:
+          - not_null
+      - name: list_price
+        description: 現在の定価（USD）
+        data_type: numeric
+      - name: updated_at
+        description: PIM で最後に更新された時刻
+        data_type: timestamp
+
+  - name: fct_orders
+    description: |
+      注文のファクト。grain: 1行 = 1注文（order_id）。ソースは OMS の注文ヘッダ。
+      GA4 に同じ transaction_id の purchase がない注文は is_measured_in_ga4 = false
+    config:
+      meta:
+        grain: [order_id]
+    constraints:
+      - type: primary_key
+        columns: [order_id]
+    columns:
+      - name: order_id
+        description: 注文 ID。GA4 の transaction_id と同じ値（計測漏れの注文は GA4 にない ID）
+        data_type: string
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: user_pseudo_id
+        description: 注文した端末の ID（GA4 の user_pseudo_id）
+        data_type: string
+        data_tests:
+          - not_null
+      - name: session_key
+        description: 購入した GA4 のセッション（fct_sessions）。計測漏れの注文は NULL
+        data_type: string
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('fct_sessions')
+                field: session_key
+      - name: ordered_at
+        description: 注文した時刻（UTC）
+        data_type: timestamp
+      - name: order_date
+        description: 注文日（America/Los_Angeles）。dim_date の date_day
+        data_type: date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: order_status
+        description: 状態（completed / cancelled）
+        data_type: string
+      - name: is_cancelled
+        description: order_status = 'cancelled' か
+        data_type: bool
+        data_tests:
+          - not_null
+      - name: is_measured_in_ga4
+        description: GA4 に同じ transaction_id の purchase があるか
+        data_type: bool
+      - name: line_count
+        description: 明細の数
+        data_type: int64
+      - name: item_quantity
+        description: 数量の合計
+        data_type: int64
+      - name: merchandise_amount
+        description: 商品金額（明細金額の合計。税・送料を含まない）
+        data_type: numeric
+      - name: shipping_fee
+        description: 送料
+        data_type: numeric
+      - name: tax_amount
+        description: 税
+        data_type: numeric
+      - name: total_amount
+        description: 請求額（merchandise_amount + shipping_fee + tax_amount）
+        data_type: numeric
+
+  - name: fct_order_lines
+    description: |
+      注文明細のファクト。grain: 1行 = 1注文の1明細（order_line_id = order_id-line_number）。
+      product_id は dim_product（商品の現在の状態）、product_version_key は dim_product_scd2（注文した時点に有効だった版）につながる
+    config:
+      meta:
+        grain: [order_line_id]
+    constraints:
+      - type: primary_key
+        columns: [order_line_id]
+    columns:
+      - name: order_line_id
+        description: 明細のキー（order_id-line_number）
+        data_type: string
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: order_id
+        description: 注文 ID（fct_orders）
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_orders')
+                field: order_id
+      - name: line_number
+        description: 注文の中の明細番号
+        data_type: int64
+      - name: product_id
+        description: 商品 ID（dim_product）
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_id
+      - name: product_version_key
+        description: 注文した時点の商品の版（dim_product_scd2 の dbt_valid_to IS NULL の行）
+        data_type: string
+        data_tests:
+          - not_null
+      - name: user_pseudo_id
+        description: 注文した端末の ID
+        data_type: string
+      - name: ordered_at
+        description: 注文した時刻（UTC）
+        data_type: timestamp
+      - name: order_date
+        description: 注文日（America/Los_Angeles）。dim_date の date_day
+        data_type: date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: is_cancelled
+        description: 注文の order_status = 'cancelled' か（fct_orders.is_cancelled と同じ）
+        data_type: bool
+      - name: quantity
+        description: 数量
+        data_type: int64
+      - name: unit_price
+        description: 単価（注文した時点の定価）
+        data_type: numeric
+      - name: line_amount
+        description: 明細金額（unit_price × quantity）
+        data_type: numeric
+
+  - name: fct_returns
+    description: |
+      返品のファクト。grain: 1行 = 1返品（return_id）。明細の1行の一部または全部を返す
+    config:
+      meta:
+        grain: [return_id]
+    constraints:
+      - type: primary_key
+        columns: [return_id]
+    columns:
+      - name: return_id
+        description: 返品 ID
+        data_type: string
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: order_line_id
+        description: 返品した明細（fct_order_lines）
+        data_type: string
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fct_order_lines')
+                field: order_line_id
+      - name: order_id
+        description: 注文 ID（fct_orders）
+        data_type: string
+      - name: product_id
+        description: 商品 ID（dim_product）
+        data_type: string
+      - name: user_pseudo_id
+        description: 注文した端末の ID
+        data_type: string
+      - name: returned_at
+        description: 返品した時刻（UTC）
+        data_type: timestamp
+      - name: return_date
+        description: 返品日（America/Los_Angeles）。dim_date の date_day
+        data_type: date
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: return_quantity
+        description: 返品した数量
+        data_type: int64
+      - name: refund_amount
+        description: 返金額（unit_price × return_quantity）
+        data_type: numeric
+
+  - name: fct_sessions
+    description: |
+      GA4 のセッションのファクト。grain: 1行 = 1セッション（session_key = user_pseudo_id-ga_session_id）。
+      端末単位（会員への紐づけはしていない）
+    config:
+      meta:
+        grain: [session_key]
+    constraints:
+      - type: primary_key
+        columns: [session_key]
+    columns:
+      - name: session_key
+        description: セッションのキー
+        data_type: string
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: user_pseudo_id
+        description: 端末の ID
+        data_type: string
+        data_tests:
+          - not_null
+      - name: ga_session_number
+        description: 端末の何回目のセッションか
+        data_type: int64
+      - name: session_date
+        description: セッションの日付（America/Los_Angeles）。dim_date の date_day
+        data_type: date
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_day
+      - name: session_start_at
+        description: セッションの最初のイベントの時刻（UTC）
+        data_type: timestamp
+      - name: session_end_at
+        description: セッションの最後のイベントの時刻（UTC）
+        data_type: timestamp
+      - name: event_count
+        description: イベント数
+        data_type: int64
+      - name: page_view_count
+        description: page_view の数
+        data_type: int64
+      - name: view_item_count
+        description: view_item の数
+        data_type: int64
+      - name: add_to_cart_count
+        description: add_to_cart の数
+        data_type: int64
+      - name: purchase_event_count
+        description: GA4 の purchase イベントの数
+        data_type: int64
+      - name: has_purchase
+        description: purchase があったか
+        data_type: bool
+      - name: device_category
+        description: 端末の種類
+        data_type: string
+      - name: country
+        description: 国
+        data_type: string
+      - name: traffic_source
+        description: 流入元
+        data_type: string
+      - name: traffic_medium
+        description: 流入メディア
+        data_type: string
+
+  - name: dim_member
+    description: "TODO（フェーズ B、M10）: 会員のディメンション。今は無効"

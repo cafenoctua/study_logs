@@ -1,0 +1,26 @@
+sources:
+  - name: src
+    description: |
+      ダミーのソース（scripts/data で作る）。データセット src。dbt は読むだけ。
+    schema: src
+    tables:
+      - name: oms_orders
+        description: OMS の注文ヘッダ。1行 = 1注文。order_id = GA4 の transaction_id（計測漏れの注文は9桁の別 ID）
+      - name: oms_order_lines
+        description: OMS の注文明細。1行 = 1注文の1明細（order_id × line_number）
+      - name: oms_returns
+        description: OMS の返品。1行 = 1返品（明細の1行の一部または全部）
+      - name: pim_products
+        description: PIM の商品の現在の状態。1行 = 1商品
+      - name: pim_product_history
+        description: |
+          PIM の商品の履歴。届いた行をそのまま積んだもの。
+          あとから届いた訂正の前後（誤りの行と訂正の行）が、同じ valid_from で両方ある
+      - name: crm_members
+        description: CRM の会員（フェーズ B で投入）。1行 = 1会員 ID
+        config:
+          enabled: "{{ var('phase_b', false) }}"
+      - name: crm_member_devices
+        description: CRM の会員と端末の紐づけ（フェーズ B で投入）
+        config:
+          enabled: "{{ var('phase_b', false) }}"

@@ -1,0 +1,140 @@
+models:
+  - name: stg_ga4_events
+    description: |
+      GA4 のイベント。grain: 1行 = 1イベント。
+      端末の ID（user_pseudo_id）が無効なイベントは除く。無効値（空文字・<Other>・(not set)）は NULL にする。
+    columns:
+      - name: event_key
+        description: イベントのキー（GA4 に ID がないため、端末・時刻・イベント名・連番のハッシュ）
+        data_tests:
+          - unique
+          - not_null
+      - name: event_date
+        description: イベントの日付（GA4 の event_date。America/Los_Angeles）
+        data_tests:
+          - not_null
+      - name: event_at
+        description: イベントの時刻（UTC）
+      - name: event_name
+        description: イベント名（page_view・view_item・add_to_cart・purchase など）
+        data_tests:
+          - not_null
+      - name: user_pseudo_id
+        description: 端末（ブラウザ）の ID。OMS の ga_client_id と同じ値
+        data_tests:
+          - not_null
+      - name: ga_session_id
+        description: event_params の ga_session_id
+      - name: ga_session_number
+        description: event_params の ga_session_number（端末の何回目のセッションか）
+      - name: session_key
+        description: セッションのキー（user_pseudo_id-ga_session_id）。ga_session_id がなければ NULL
+      - name: page_location
+        description: event_params の page_location
+      - name: transaction_id
+        description: 取引 ID（purchase のとき）。OMS の order_id と突き合わせられる
+      - name: purchase_revenue_usd
+        description: GA4 の購入金額（USD）
+      - name: total_item_quantity
+        description: GA4 の購入点数
+      - name: device_category
+        description: 端末の種類（desktop・mobile・tablet）
+      - name: country
+        description: 国
+      - name: traffic_source
+        description: 流入元（ユーザーの最初の流入）
+      - name: traffic_medium
+        description: 流入メディア（ユーザーの最初の流入）
+      - name: item_count
+        description: items の要素数
+
+  - name: stg_ga4_event_items
+    description: |
+      GA4 のイベントの items を展開したもの。grain: 1行 = 1イベントの1商品（event_key × item_index）。
+    columns:
+      - name: event_item_key
+        description: キー（event_key-item_index）
+        data_tests:
+          - unique
+          - not_null
+      - name: event_key
+        description: stg_ga4_events のキー
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_ga4_events')
+                field: event_key
+      - name: item_index
+        description: items の中の位置（0 始まり）
+      - name: event_date
+        description: イベントの日付（America/Los_Angeles）
+      - name: event_at
+        description: イベントの時刻（UTC）
+      - name: event_name
+        description: イベント名
+      - name: user_pseudo_id
+        description: 端末の ID
+      - name: session_key
+        description: セッションのキー
+      - name: transaction_id
+        description: 取引 ID（purchase のとき）
+      - name: item_id
+        description: 商品 ID。PIM の product_id と同じ値。無効値は NULL
+      - name: item_name
+        description: 商品名（GA4 の値）
+      - name: item_category
+        description: カテゴリ（GA4 の値）
+      - name: price_usd
+        description: GA4 の単価（USD）。価格改定後は PIM・OMS とずれる
+      - name: quantity
+        description: 数量
+      - name: item_revenue_usd
+        description: GA4 の item_revenue_in_usd（USD）
+
+  - name: stg_ga4_sessions
+    description: |
+      GA4 のセッション。grain: 1行 = 1セッション（user_pseudo_id × ga_session_id）。
+      ga_session_id がないイベントは含まない。端末・流入元はセッションの最初のイベントの値。
+    columns:
+      - name: session_key
+        description: セッションのキー（user_pseudo_id-ga_session_id）
+        data_tests:
+          - unique
+          - not_null
+      - name: user_pseudo_id
+        description: 端末の ID
+        data_tests:
+          - not_null
+      - name: ga_session_id
+        description: GA4 の ga_session_id
+      - name: ga_session_number
+        description: 端末の何回目のセッションか
+      - name: session_start_at
+        description: セッションの最初のイベントの時刻（UTC）
+        data_tests:
+          - not_null
+      - name: session_end_at
+        description: セッションの最後のイベントの時刻（UTC）
+      - name: session_date
+        description: セッションの最初のイベントの日付（America/Los_Angeles）
+        data_tests:
+          - not_null
+      - name: event_count
+        description: イベント数
+      - name: page_view_count
+        description: page_view の数
+      - name: view_item_count
+        description: view_item の数
+      - name: add_to_cart_count
+        description: add_to_cart の数
+      - name: purchase_event_count
+        description: purchase の数
+      - name: device_category
+        description: 端末の種類
+      - name: country
+        description: 国
+      - name: traffic_source
+        description: 流入元
+      - name: traffic_medium
+        description: 流入メディア

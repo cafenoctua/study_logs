@@ -1,0 +1,59 @@
+name: dbt_gcp_enhance
+version: "0.1.0"
+profile: dbt_gcp_enhance
+# dbt Fusion（v2）で動かす。dbt Core では動かさない（2.0.14 で確認）
+require-dbt-version: [">=2.0.0", "<3.0.0"]
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+
+vars:
+  # GA4 サンプルの期間（events_YYYYMMDD の _TABLE_SUFFIX）
+  ga4_start_suffix: "20201101"
+  ga4_end_suffix: "20210131"
+  # フェーズ B（CRM の投入後）に true にする: dbt build --vars '{phase_b: true}'
+  phase_b: false
+  # dbt が書いてよいデータセット。Terraform の sa-dbt に dataEditor を渡したものだけ。
+  # ここにないデータセットを schema に指定すると parse の時点で落ちる（macros/generate_schema_name.sql）
+  allowed_datasets: [c1_star, raw_vault, c2_graph, c3_mart, c4_mart]
+  # property_graph materialization の動作確認（models/smoke/）: dbt build -s tag:smoke --vars '{smoke_property_graph: true}'
+  smoke_property_graph: false
+
+models:
+  dbt_gcp_enhance:
+    # description を BigQuery に書き込む（Knowledge Catalog とエージェントのコンテキスト (b) 用）
+    +persist_docs:
+      relation: true
+      columns: true
+    staging:
+      # staging は C0/C1/C4 で共有する内部層。専用のデータセットはないので c1_star に stg_ の名前で置く
+      +schema: c1_star
+      +materialized: view
+      +tags: ["staging"]
+      ga4:
+        # GA4 の展開は毎回スキャンすると高いので、テーブルにしておく
+        +materialized: table
+      crm:
+        +enabled: "{{ var('phase_b', false) }}"
+    marts:
+      c1_star:
+        # C0/C1 で共有するスター（公開層）。contract を enforced にする
+        +schema: c1_star
+        +materialized: table
+        +tags: ["c1_star", "public"]
+        +contract:
+          enforced: true
+    smoke:
+      # 動作確認用。既定では無効
+      +schema: c1_star
+      +tags: ["smoke"]
+      +enabled: "{{ var('smoke_property_graph', false) }}"
+
+data_tests:
+  dbt_gcp_enhance:
+    # 既定の dbt_test__audit は存在しないデータセットなので、許可したデータセットに向ける
+    # （store_failures は使わない。テストは何も作らない）
+    +schema: c1_star
