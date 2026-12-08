@@ -26,7 +26,7 @@ Terraform で作る検証用の Google Cloud リソース。実装は notes#112�
 | | プロジェクト単位 | 書ける（dataEditor） | 読める（dataViewer） |
 |---|---|---|---|
 | `sa-dbt` | `bigquery.jobUser` | `c1_star`・`raw_vault`・`c2_graph`・`c3_mart`・`c4_mart` | `src` |
-| `sa-eval` | `bigquery.jobUser`、`geminidataanalytics.dataAgentStatelessUser` | `eval` | `truth` とモデルの5つ |
+| `sa-eval` | `bigquery.jobUser`、`geminidataanalytics.dataAgentStatelessUser`・`dataAgentCreator`・`dataAgentUser`、`dataplex.catalogViewer` | `eval` | `truth` とモデルの5つ |
 | 自分 | Owner（プロジェクトを作った人に自動で付く） | すべて | すべて |
 
 - `src`（ダミーソース）と `truth`（正解）は、データ生成スクリプト（`scripts/data/`）を自分のアカウントで実行して作る。同じ SQL で両方を書くため
@@ -34,7 +34,7 @@ Terraform で作る検証用の Google Cloud リソース。実装は notes#112�
 - GA4 の公開データセット（`bigquery-public-data`）は誰でも読めるので、追加の権限は要らない
 - `sa-eval` には `roles/cloudaicompanion.user` を付けていない（stateful chat 用。今回は stateless chat だけを使う）
 - データセットごとの割り当ては `bigquery.tf` の `local.datasets`（`sa_editors` / `sa_viewers`）で変えられる
-- `sa-eval` には、用語集を作っている間（`enable_business_glossary = true`）だけ `roles/dataplex.catalogViewer` を付ける（データエージェントが Knowledge Catalog の文脈を読めるように）
+- `sa-eval` の `dataAgentCreator`・`dataAgentUser` は、構成ごとのデータエージェントを作って呼ぶため。`dataplex.catalogViewer` は、試行の前に Knowledge Catalog の状態（用語集・dbt の取り込みエントリの有無）を確かめるため。KC なしの間も要るので常に付ける
 
 ## 前提
 

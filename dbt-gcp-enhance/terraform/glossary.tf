@@ -161,12 +161,5 @@ resource "google_dataplex_entry_link" "glossary_column" {
   depends_on = [terraform_data.glossary_term_sync_wait]
 }
 
-# 採点用 SA（データエージェントを呼ぶ）が Knowledge Catalog の文脈を読めるようにする。
-# エージェントが呼び出し元の権限で用語集を読むかは apply 後に確かめる。KC ありの間だけ付ける
-resource "google_project_iam_member" "eval_catalog_viewer" {
-  count = var.enable_business_glossary ? 1 : 0
-
-  project = google_project.this.project_id
-  role    = "roles/dataplex.catalogViewer"
-  member  = local.sa_members["eval"]
-}
+# 採点用 SA が Knowledge Catalog を読む権限（roles/dataplex.catalogViewer）は iam.tf で常に付ける。
+# KC なしの試行の前に「用語集がないこと」を確かめるのにも要るため
