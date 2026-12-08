@@ -107,3 +107,27 @@ variable "dbt_artifacts_path" {
   type        = string
   default     = "../dbt/target"
 }
+
+variable "enable_business_glossary" {
+  description = "Knowledge Catalog の用語集（業務の定義）を作り、Mart の列に紐づけるか。KC なしの試行がすべて終わり、dbt build の後に true にする"
+  type        = bool
+  default     = false
+}
+
+variable "business_glossary_id" {
+  description = "用語集の ID"
+  type        = string
+  default     = "dbt-gcp-business"
+}
+
+variable "business_glossary_location" {
+  description = "用語集（とカテゴリ・用語）のロケーション。作った後は変えられない。列への紐づけは BigQuery のエントリ側（us）に作るので、用語集は global に置く"
+  type        = string
+  default     = "global"
+}
+
+variable "business_glossary_link_datasets" {
+  description = "用語を列に紐づけるデータセット。dbt build でテーブルができたデータセットだけを入れる（C3 / C4 は Mart ができたら足す）"
+  type        = list(string)
+  default     = ["c1_star"]
+}

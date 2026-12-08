@@ -37,3 +37,13 @@ output "catalog_staging_bucket" {
   description = "dbt メタデータ取り込みのステージング用バケット"
   value       = google_storage_bucket.dbt_catalog_staging.name
 }
+
+output "business_glossary" {
+  description = "用語集のリソース名（enable_business_glossary = false のときは null）"
+  value       = one(google_dataplex_glossary.business[*].name)
+}
+
+output "business_glossary_links" {
+  description = "用語と列の紐づけ（キー = 用語ID:データセット.テーブル.列、値 = entry link のリソース名）"
+  value       = { for k, l in google_dataplex_entry_link.glossary_column : k => l.name }
+}

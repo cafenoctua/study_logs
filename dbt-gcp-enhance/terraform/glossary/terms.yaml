@@ -1,0 +1,216 @@
+# Knowledge Catalog の用語集（業務の定義）。glossary.tf が読む（cafenoctua/notes#114）
+#
+# - 業務の定義はここにだけ書く。Gemini に渡す問いの文や dbt の description には書かない
+# - 定義の出どころは正解（scripts/data/50_truth.sql）と問いの文（eval/specs/prompts_ja.yaml の text）
+# - description は Knowledge Catalog の上限が 1KB（UTF-8）。日本語だと 300 字くらいまで
+# - columns: 用語を紐づける BigQuery の列（データセット.テーブル.列）
+#   - 紐づけるのは var.business_glossary_link_datasets に入れたデータセットの列だけ
+#   - C3 / C4 の Mart ができたら、ここに c3_mart.* / c4_mart.* の列を足し、変数にデータセットを足す
+#   - データエージェントが1テーブルから読む用語は 10 個まで。glossary.tf で1テーブル 10 用語を超えたら止める
+
+categories:
+  order:
+    display_name: 注文
+    description: どの注文を集計の対象にするか、注文をどの日付で数えるか
+  sales:
+    display_name: 売上と金額
+    description: 売上・返金額・純売上と、注文あたりの指標
+  product:
+    display_name: 商品とカテゴリ
+    description: 商品のカテゴリと定価を、どの時点の値で使うか
+  customer:
+    display_name: 顧客と行動
+    description: 端末・人物・会員と、閲覧から購入までの指標
+
+terms:
+  # ---- 注文 ----
+  valid-order:
+    display_name: 有効な注文
+    category: order
+    description: >-
+      集計の対象にする注文。受注システム（OMS）にある注文のうち、キャンセルされていない（状態が completed の）もの。
+      売上・注文数・購入者・販売数量は、有効な注文だけで数える。
+      注文の正は OMS で、GA4 の purchase イベントは注文の数え方に使わない（計測漏れがあり、テスト注文も含むため）。
+    columns:
+      - c1_star.fct_orders.order_id
+
+  cancelled-order:
+    display_name: キャンセル
+    category: order
+    description: >-
+      注文の状態（order_status）が cancelled であること。
+      キャンセルされた注文は、売上・注文数・購入者・販売数量など、すべての集計から除く。
+    columns:
+      - c1_star.fct_orders.order_status
+      - c1_star.fct_orders.is_cancelled
+      - c1_star.fct_order_lines.is_cancelled
+
+  test-order:
+    display_name: テスト注文
+    category: order
+    description: >-
+      動作確認のために入れた、実際の購入ではない注文。OMS ではキャンセル（cancelled）として残っている。
+      GA4 には purchase イベントとして記録されるが、OMS には存在しないものもある。テスト注文は集計に含めない。
+    columns:
+      - c1_star.fct_orders.is_cancelled
+
+  order-date:
+    display_name: 注文日
+    category: order
+    description: >-
+      注文した日付。注文時刻（UTC で記録）を America/Los_Angeles（米国太平洋時間）に変換した日付で数える。
+      日別・月別の集計や期間での絞り込みは、注文日で行う。UTC の日付は使わない。
+    columns:
+      - c1_star.fct_orders.order_date
+      - c1_star.fct_order_lines.order_date
+
+  # ---- 売上と金額 ----
+  sales-amount:
+    display_name: 売上
+    category: sales
+    description: >-
+      有効な注文（キャンセルされていない注文）の、注文明細の金額（単価 × 数量）の合計。税と送料は含まない。
+      返品は差し引かない（差し引いたものは純売上）。注文の請求額（税・送料を含む total_amount）は売上ではない。
+    columns:
+      - c1_star.fct_order_lines.line_amount
+      - c1_star.fct_orders.merchandise_amount
+
+  refund-amount:
+    display_name: 返金額
+    category: sales
+    description: >-
+      返品によって顧客に返した金額（単価 × 返品数量）。
+      純売上を出すときは、返品日ではなく、元の注文（の注文日）に付けて差し引く。
+    columns:
+      - c1_star.fct_returns.refund_amount
+
+  net-sales:
+    display_name: 純売上
+    category: sales
+    description: >-
+      売上から返金額を差し引いた金額（純売上 = 売上 − 返金額）。
+      返品は返品日ではなく、元の注文に付ける。
+    columns:
+      - c1_star.fct_order_lines.line_amount
+      - c1_star.fct_returns.refund_amount
+
+  avg-items-per-order:
+    display_name: 平均点数
+    category: sales
+    description: >-
+      1注文あたりの商品の点数。数量の合計 ÷ 注文数。どちらも有効な注文で数える。
+    columns:
+      - c1_star.fct_orders.item_quantity
+
+  avg-order-value:
+    display_name: 平均注文額
+    category: sales
+    description: >-
+      1注文あたりの売上。売上 ÷ 注文数（有効な注文）。税・送料を含む請求額の平均ではない。
+    columns:
+      - c1_star.fct_orders.merchandise_amount
+
+  sales-quantity:
+    display_name: 販売数量
+    category: sales
+    description: >-
+      有効な注文の、注文明細の数量の合計。返品は差し引かない。
+    columns:
+      - c1_star.fct_order_lines.quantity
+
+  # ---- 商品とカテゴリ ----
+  current-category:
+    display_name: 現在のカテゴリ
+    category: product
+    description: >-
+      商品の今のカテゴリ。商品マスタ（PIM）の最新の版の値で、誤りがあとから訂正された場合は訂正後の値。
+      過去の注文も、今のカテゴリで集計する。カテゴリ別の集計で、どの時点のカテゴリかの指定がなければ現在のカテゴリを使う。
+    columns:
+      - c1_star.dim_product.category
+
+  category-at-order:
+    display_name: 購入時点のカテゴリ
+    category: product
+    description: >-
+      注文した時点で有効だった、商品のカテゴリ。商品の版（有効期間つき）のうち、注文時刻を含む版のカテゴリを使う。
+      版の内容があとから訂正された場合は、訂正後の値を使う。
+    columns:
+      - c1_star.dim_product_scd2.category
+      - c1_star.fct_order_lines.product_version_key
+
+  price-change:
+    display_name: 定価の改定
+    category: product
+    description: >-
+      商品マスタ（PIM）で、商品の定価が前の版から変わること。改定の時点は、新しい版が効き始める時刻。
+      誤って登録された価格をあとから直した訂正は、改定ではない（訂正後の正しい版どうしを比べる）。
+    columns:
+      - c1_star.dim_product_scd2.list_price
+      - c1_star.dim_product_scd2.valid_from
+
+  # ---- 顧客と行動 ----
+  device:
+    display_name: 端末
+    category: customer
+    description: >-
+      GA4 がブラウザやアプリごとに付ける ID（user_pseudo_id）で区別する利用者の単位。
+      1人が複数の端末を使うことがあるので、端末の数は人数ではない。
+    columns:
+      - c1_star.fct_orders.user_pseudo_id
+      - c1_star.fct_order_lines.user_pseudo_id
+      - c1_star.fct_sessions.user_pseudo_id
+
+  session:
+    display_name: セッション
+    category: customer
+    description: >-
+      GA4 のセッション。端末（user_pseudo_id）と GA4 のセッション ID（ga_session_id）の組で1つ。
+      開始時刻は、セッションの最初のイベントの時刻。
+    columns:
+      - c1_star.fct_sessions.session_key
+
+  viewer:
+    display_name: 閲覧者
+    category: customer
+    description: >-
+      あるカテゴリの商品を閲覧した（GA4 の view_item イベントがある）端末。
+      人物ではなく端末（user_pseudo_id）で数え、同じ端末は1回だけ数える。
+    columns:
+      - c1_star.fct_sessions.view_item_count
+
+  purchaser:
+    display_name: 購入者
+    category: customer
+    description: >-
+      閲覧者のうち、同じカテゴリの商品を有効な注文で買った端末。
+      購入は OMS の注文で判定し、GA4 の purchase イベントでは判定しない。
+    columns:
+      - c1_star.fct_orders.user_pseudo_id
+
+  cvr:
+    display_name: CVR（閲覧→購入の転換率）
+    category: customer
+    description: >-
+      購入者数 ÷ 閲覧者数。0〜1 の比率で表す。
+      カテゴリ別の CVR は、カテゴリごとに閲覧者と購入者を数えて割る。
+    columns:
+      - c1_star.fct_sessions.view_item_count
+
+  person:
+    display_name: 名寄せ後の会員（人物）
+    category: customer
+    description: >-
+      CRM の名寄せで同じ人と判定された会員 ID と端末をまとめた、実在の1人。
+      同じ人物が2つの会員 ID を持っていても1人と数える。
+      端末と人物の紐づけは、紐づけた日時によらず、過去の行動にもさかのぼって当てはめる。
+    # dim_member（フェーズ B、M10）ができたら、人物のキーの列を足す
+    columns: []
+
+  member-rank:
+    display_name: 会員ランク
+    category: customer
+    description: >-
+      人物の会員ランク。人物が複数の会員 ID を持つ場合は、最初の会員 ID（主会員）のランクを使う。
+      会員に紐づかない端末の注文は、非会員（non_member）とする。
+    # dim_member（フェーズ B、M10）ができたら、ランクの列を足す
+    columns: []

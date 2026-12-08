@@ -20,3 +20,10 @@ reservation_max_slots         = 50
 enable_dbt_catalog_import = false
 # catalog_location        = "us"
 # dbt_artifacts_path      = "../dbt/target"
+
+# Knowledge Catalog の用語集（業務の定義）。KC なしの試行がすべて終わってから true にする
+# KC なしに戻すときは、enable_dbt_catalog_import と一緒に false にして apply する
+enable_business_glossary = false
+# business_glossary_id            = "dbt-gcp-business"
+# business_glossary_location      = "global"
+# business_glossary_link_datasets = ["c1_star"] # C3 / C4 の Mart ができたら "c3_mart", "c4_mart" を足す

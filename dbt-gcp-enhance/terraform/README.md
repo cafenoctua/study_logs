@@ -16,6 +16,7 @@ Terraform で作る検証用の Google Cloud リソース。実装は notes#112�
 | `budget.tf` | 予算アラート（50% / 90% / 100%） |
 | `reservation.tf` | Enterprise の autoscale 予約と割り当て（`enable_enterprise_reservation` が `true` のときだけ） |
 | `catalog.tf` | Knowledge Catalog の entry group、取り込み用のステージングバケット、dbt メタデータの取り込み（`enable_dbt_catalog_import` が `true` のときだけ） |
+| `glossary.tf` | Knowledge Catalog の用語集（業務の定義）、用語と Mart の列の紐づけ（`enable_business_glossary` が `true` のときだけ）。用語の中身は `glossary/terms.yaml` |
 
 ## 権限の設計
 
@@ -33,6 +34,7 @@ Terraform で作る検証用の Google Cloud リソース。実装は notes#112�
 - GA4 の公開データセット（`bigquery-public-data`）は誰でも読めるので、追加の権限は要らない
 - `sa-eval` には `roles/cloudaicompanion.user` を付けていない（stateful chat 用。今回は stateless chat だけを使う）
 - データセットごとの割り当ては `bigquery.tf` の `local.datasets`（`sa_editors` / `sa_viewers`）で変えられる
+- `sa-eval` には、用語集を作っている間（`enable_business_glossary = true`）だけ `roles/dataplex.catalogViewer` を付ける（データエージェントが Knowledge Catalog の文脈を読めるように）
 
 ## 前提
 
@@ -150,6 +152,44 @@ terraform apply -var enable_dbt_catalog_import=true
 
 確認: コンソールの Knowledge Catalog で、entry group `dbt-metadata-ingestion` に dbt のモデル・semantic model・指標が出ていること。
 
+## Knowledge Catalog の用語集（業務の定義）
+
+業務の定義（売上の計算、キャンセル・返品の扱い、タイムゾーン、どの時点のカテゴリを使うか など）は、Knowledge Catalog の用語集にだけ置く（cafenoctua/notes#114）。Gemini に渡す問いの文や dbt の description には書かない。
+データエージェントは、BigQuery テーブルの文脈として、列に紐づいた用語を Knowledge Catalog から読む。
+
+- 用語の中身は `glossary/terms.yaml` に書く（カテゴリ・用語・紐づける列）。定義の出どころは正解（`scripts/data/50_truth.sql`）
+- 用語集（`global`）・カテゴリ・用語・列への紐づけ（entry link の `definition`）は、すべて provider のリソースで作る
+  - 紐づけは、テーブルのエントリと同じ場所（`us` の `@bigquery` entry group）に作る。列は `Schema.<列名>` で指す
+  - 用語のエントリができるまで少しかかるので、紐づけの前に 60 秒待つ（`terraform_data.glossary_term_sync_wait`）
+- 紐づけるデータセットは `business_glossary_link_datasets`（既定 `["c1_star"]`）で絞る。テーブルがないデータセットを入れると apply が失敗する
+  - C3 / C4 の Mart ができたら、`glossary/terms.yaml` に列を足し、変数にデータセットを足す
+- データエージェントが1テーブルから読む用語は 10 個まで。超えると plan の時点で止まる（precondition）
+- 用語の description の上限は 1KB（日本語で 300 字くらい）。超えると plan の時点で止まる
+
+### 流す順番
+
+KC を使うかを切り替えるフラグは Gemini 側にないので、流す順番で分ける。
+
+1. KC なし: `enable_business_glossary = false`・`enable_dbt_catalog_import = false` のまま、全構成の試行を流す
+2. dbt build の後、用語集と dbt の取り込みを作る
+
+   ```bash
+   terraform apply -var enable_business_glossary=true -var enable_dbt_catalog_import=true
+   ```
+
+3. 確認: コンソールの Knowledge Catalog の「用語集」に `dbt-gcp-business` があり、`c1_star.fct_orders` などのスキーマで列に用語が付いていること
+4. KC あり: 全構成の試行を流す
+
+### KC なしに戻す
+
+```bash
+terraform apply -var enable_business_glossary=false -var enable_dbt_catalog_import=false
+```
+
+- 紐づけ → 用語 → カテゴリ → 用語集の順に消え、dbt の取り込みエントリも消える
+- 確認: Knowledge Catalog の「用語集」に `dbt-gcp-business` がなく、`c1_star` のテーブルのスキーマに用語が付いていないこと
+- dbt が書いた列の description（`persist_docs`）は BigQuery に残る。これはどちらの段階で読まれてもよいものとして扱う
+
 ## クリーンアップ
 
 ### A. GQL の計測が終わったら、すぐに予約を止める（課金が一番大きいところ）
@@ -172,6 +212,7 @@ terraform apply -var enable_dbt_catalog_import=true
 2. `terraform plan -destroy` を実行し、消える対象を目で確認する
 3. `terraform destroy`
    - Knowledge Catalog の取り込みエントリ（I4 で追加する `terraform_data` の destroy 時の処理）
+   - Knowledge Catalog の用語集と、用語と列の紐づけ（`enable_business_glossary = true` のとき）
    - 予約（手順 A で止めていなければここで消える）
    - データセット（中身のテーブル・view・Graph ごと）
    - IAM とサービスアカウント
