@@ -48,7 +48,7 @@ bq-graph-check check --catalog <catalog.json | schema_cache/> [--project <id>] [
 ### `compare`: dry run との突き合わせ表
 `cases/*.sql` をローカルで判定し、BigQuery dry run の golden（`cases/expected/`）と並べた表を出す。既定ではこのクレートの `catalog.json` と `cases/` を使う（`--catalog` / `--cases` で変更可）。
 
-golden を BigQuery で作り直す（任意。dataset `dbt_graph_verify` に `stg_orders` / `stg_customers` / `shop_graph` と、`scripts/setup_bq.sql` の検証用 graph（`ge_*`）が必要。dry run なので課金なし）:
+golden を BigQuery で作り直す（任意。dataset `dbt_graph_verify` に `stg_orders` / `stg_customers` / `shop_graph` と、`scripts/setup_bq.sql` の検証用 graph（`ge_*` / `ge2_*`）が必要。dry run なので課金なし）:
 ```bash
 bq --project_id=<your-project> query --nouse_legacy_sql < scripts/setup_bq.sql   # 初回だけ。ge_* graph を作る
 BQ_PROJECT=<your-project> sh scripts/dryrun.sh
@@ -70,11 +70,16 @@ OSS の GoogleSQL と BigQuery 本体はずれうるので、`.github/workflows/
 
 | case | BigQuery | ローカル |
 |---|---|---|
-| `ddl_measure_non_property` | measure の式がプロパティでない列を参照すると拒否（`Columns are not supported in graph measure property expressions`） | 受け付ける（`#[ignore]`） |
-| `expand_in_degree2_one_root` | root が 1 つなら入次数 2 の node も受け付け、`AToHub_Hub_customer_id` のように edge 名を前に付けた列へ展開する | 入次数 2 を拒否（`#[ignore]`） |
-| `expand_agg_non_measure` | `No matching signature for aggregate function AGG` を `agg(` の位置 `[3:3]` で返す | 拒否は同じ。文面と位置（引数の `[3:7]`）が違う（`#[ignore]`） |
-| `expand_two_roots` | `Graph must have at least one valid edge if there are multiple node tables` | 拒否と位置は同じ。文面は `exactly one root` |
-| `expand_in_degree2` | root が 2 つ（`start_node` を指定せよ）を先に報告する | 拒否と位置は同じ。入次数 2 を先に報告する |
+| `ddl_measure_alias_property` | measure の式からプロパティの別名（`amount as amt` の `amt`）を参照できる | DDL の判定は同じく OK。ただし measure の型を element table の列で付けるので、graph として登録できない（`add_graph_ddl` と CLI の `check` は NG、`#[ignore]`） |
+
+### GRAPH_EXPAND の展開規則（golden から読み取ったもの）
+`scripts/setup_bq.sql` の `ge_*` / `ge2_*` graph の dry run で確かめた（cafenoctua/notes#140）。
+- node が複数あるのに edge が無い graph は `Graph must have at least one valid edge if there are multiple node tables.`
+- root（入次数 0 の node）が複数あると `The graph has multiple root node tables (N), but no start_node was provided. ...`。root 名は名前順
+- node は root から幅優先（同じ深さは edge の宣言順）。node 内はプロパティ名のバイト順で、そのあとにプロパティに無い key 列（edge が参照するだけの列は出ない）
+- 入次数 2 以上の node とその子孫は経路ごとに展開し、列名に経路の edge 名を付ける（`AToHub_Hub_customer_id`、`AToH_H_HToT_T_customer_id`）
+- 非 measure 列への AGG は `No matching signature for aggregate function AGG ...` を `agg(` の位置で返す
+- measure の式はプロパティしか参照できない（`Columns are not supported in graph measure property expressions`、位置は参照した列）
 
 ## カタログ（テーブル定義）
 2 つの形式を読める。
@@ -114,11 +119,12 @@ BQ_SCHEMA_DIR=schema_cache cargo test --test catalog_input all_cases_match_golde
 | `src/feature_selfcheck.rs` | 起動時の自己診断。measure DDL 用の言語機能 ID を候補から決める |
 | `src/graph_model.rs` | `CREATE PROPERTY GRAPH` の AST から graph のモデルを作る |
 | `src/graph_expand.rs` | GRAPH_EXPAND のスキーマ導出、文字数を保つ書き換え、AGG / measure の規則チェック |
+| `src/graph_ddl_rules.rs` | graph DDL の BigQuery 固有の規則（measure の式はプロパティだけを参照できる） |
 | `src/main.rs` | CLI の引数解析（clap） |
 | `src/cli.rs` | `check`（判定・出力・exit code）と `compare`（dry run との突き合わせ表） |
 | `cases/` | 判定対象の SQL と golden（`expected/`） |
 | `scripts/dryrun.sh` | cases を BigQuery の dry run に流して golden を作る |
-| `scripts/setup_bq.sql` | GRAPH_EXPAND の入力制約を dry run で確かめるための検証用 graph（`ge_*`）の DDL |
+| `scripts/setup_bq.sql` | GRAPH_EXPAND の入力制約・展開規則を dry run で確かめるための検証用 graph（`ge_*` / `ge2_*`）の DDL |
 | `scripts/fetch_schema.sh` | dataset のスキーマを `bq show --schema` でキャッシュする |
 | `tests/fixtures/` | 手書きの bq 形式スキーマ（`bq_schema/` は catalog.json と同じ内容、`bq_schema_nested/` は STRUCT / ARRAY / RANGE など） |
 | `catalog.json` | テーブル定義（手書き）。`project` は GRAPH_NODE などの型表示に入る（省略可）。golden の `<project>` はテスト時にこの値へ戻して照合する |

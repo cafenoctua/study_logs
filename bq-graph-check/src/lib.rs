@@ -1,6 +1,7 @@
 //! BigQuery Graph / Measures をローカルで静的解析するスパイク。
 pub mod catalog_input;
 pub mod feature_selfcheck;
+pub mod graph_ddl_rules;
 pub mod graph_expand;
 pub mod graph_model;
 pub mod sql_type;
@@ -108,8 +109,9 @@ pub fn check(sql: &str, catalog: &Catalog) -> Verdict {
         let mut analyzed_sql = sql.to_string();
         // 注意: 同じ Module で parse_statement を先に呼ぶと、追加した言語機能（measure DDL）が
         // その後の analysis に効かなかった（原因は未調査）。スパイクでは parse 用に別インスタンスを使って回避。
-        if let Ok(parsed) = new_module()?.parse_statement(sql) {
-            match graph_expand::rewrite(sql, parsed.root(), &catalog.graphs) {
+        let parsed = new_module()?.parse_statement(sql).ok();
+        if let Some(parsed) = &parsed {
+            match graph_expand::rewrite(sql, parsed.root(), catalog) {
                 Ok(Some(rw)) => {
                     gcat.tables.extend(rw.tables.iter().map(|(name, _, _, cols)| googlesql::TableDef {
                         name: name.clone(),
@@ -123,6 +125,10 @@ pub fn check(sql: &str, catalog: &Catalog) -> Verdict {
             }
         }
         let columns = module.analyze_output_columns_in(&analyzed_sql, &gcat)?;
+        if let Some(parsed) = &parsed {
+            graph_ddl_rules::check(sql, parsed.root())
+                .map_err(|e| LocalError(format!("{} at {}", e.message, graph_expand::location(sql, e.offset))))?;
+        }
         Ok(columns
             .iter()
             .map(|c| Column { name: c.name().to_string(), ty: c.type_name().to_string() })
@@ -150,7 +156,7 @@ pub struct LineageEdge {
 pub fn lineage(sql: &str, catalog: &Catalog) -> anyhow::Result<Vec<LineageEdge>> {
     let mut module = new_module()?;
     let parsed = module.parse_statement(sql)?;
-    let rewritten = graph_expand::rewrite(sql, parsed.root(), &catalog.graphs)
+    let rewritten = graph_expand::rewrite(sql, parsed.root(), catalog)
         .map_err(|e| anyhow::anyhow!("{} at {}", e.message, graph_expand::location(sql, e.offset)))?;
     let Some(rw) = rewritten else { return Ok(vec![]) };
 
@@ -179,17 +185,17 @@ pub fn lineage(sql: &str, catalog: &Catalog) -> anyhow::Result<Vec<LineageEdge>>
                     .chain(graph.edges.iter().map(|e| &e.element))
                     .find(|e| e.alias == col.element)
                     .expect("element");
-                let property = element.properties.iter().find(|p| p.name == col.property).expect("property");
-                // プロパティ式（measure なら集計式）が読む element table の列
+                // プロパティ式（measure なら集計式）が読む element table の列。プロパティに無い key 列はその列自身
+                let expr = element.properties.iter().find(|p| p.name == col.property).map_or(&col.property, |p| &p.expr_sql);
                 let tables = new_module()?.referenced_tables_in(
-                    &format!("select {} from {}.{}", property.expr_sql, element.dataset, element.table),
+                    &format!("select {expr} from {}.{}", element.dataset, element.table),
                     &to_googlesql_catalog(catalog),
                 )?;
                 for t in tables {
                     for c in t.columns() {
                         edges.push(LineageEdge {
                             output: output.clone(),
-                            via: Some(format!("{dataset}.{graph_name}.{}.{}", element.alias, property.name)),
+                            via: Some(format!("{dataset}.{graph_name}.{}.{}", element.alias, col.property)),
                             source: format!("{}.{}.{}", element.dataset, element.table, c),
                         });
                     }

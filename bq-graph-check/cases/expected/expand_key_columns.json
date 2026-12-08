@@ -1,0 +1,23 @@
+{
+  "case": "expand_key_columns",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "Ord_z_cust",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Ord_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Cust_z_name",
+      "type": "STRING"
+    },
+    {
+      "name": "Cust_customer_id",
+      "type": "INTEGER"
+    }
+  ]
+}

@@ -40,12 +40,20 @@ pub fn golden(name: &str) -> Golden {
 }
 
 /// 判定（OK / NG）が BigQuery と食い違う既知差分（tests/golden_cases.rs で `#[ignore]`、README の既知差分の表）
-pub const KNOWN_VERDICT_GAPS: &[&str] = &["ddl_measure_non_property", "expand_in_degree2_one_root"];
+pub const KNOWN_VERDICT_GAPS: &[&str] = &[];
 /// 判定は合うが、文面か位置が BigQuery と違う既知差分
-pub const KNOWN_MESSAGE_GAPS: &[&str] = &["expand_agg_non_measure", "expand_two_roots", "expand_in_degree2"];
+pub const KNOWN_MESSAGE_GAPS: &[&str] = &[];
+/// DDL の判定（`check`）は BigQuery と同じく OK だが、graph として登録できない既知差分（CLI の `check` では NG になる）
+pub const KNOWN_REGISTRATION_GAPS: &[&str] = &["ddl_measure_alias_property"];
 
 pub fn is_known_gap(name: &str) -> bool {
-    KNOWN_VERDICT_GAPS.contains(&name) || KNOWN_MESSAGE_GAPS.contains(&name)
+    KNOWN_VERDICT_GAPS.contains(&name) || KNOWN_MESSAGE_GAPS.contains(&name) || KNOWN_REGISTRATION_GAPS.contains(&name)
+}
+
+/// scripts/setup_bq.sql の検証用 graph（ge_* / ge2_*）を読む case か
+pub fn needs_setup_graphs(name: &str) -> bool {
+    let sql = case_sql(name);
+    sql.contains("dbt_graph_verify.ge_") || sql.contains("dbt_graph_verify.ge2_")
 }
 
 /// BigQuery API の旧型名を GoogleSQL の型名にそろえる

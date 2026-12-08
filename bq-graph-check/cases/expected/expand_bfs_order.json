@@ -1,0 +1,31 @@
+{
+  "case": "expand_bfs_order",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "Root_B_upper",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Root_a_lower",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "Root_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Yb_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Xa_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Leaf_customer_id",
+      "type": "INTEGER"
+    }
+  ]
+}
