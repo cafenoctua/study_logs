@@ -1,0 +1,6 @@
+{
+  "case": "match_label_and_empty",
+  "ok": false,
+  "error": "Property order_id is not exposed by element type GRAPH_NODE(`<project>`.dbt_graph_verify.lb_shop)<> at [5:12]",
+  "schema": null
+}

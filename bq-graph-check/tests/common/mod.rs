@@ -42,7 +42,13 @@ pub fn golden(name: &str) -> Golden {
 /// 判定（OK / NG）が BigQuery と食い違う既知差分（tests/golden_cases.rs で `#[ignore]`、README の既知差分の表）
 pub const KNOWN_VERDICT_GAPS: &[&str] = &["ddl_measure_non_property", "expand_in_degree2_one_root"];
 /// 判定は合うが、文面か位置が BigQuery と違う既知差分
-pub const KNOWN_MESSAGE_GAPS: &[&str] = &["expand_agg_non_measure", "expand_two_roots", "expand_in_degree2"];
+pub const KNOWN_MESSAGE_GAPS: &[&str] = &[
+    "expand_agg_non_measure",
+    "expand_two_roots",
+    "expand_in_degree2",
+    "match_multihop_bad_label",
+    "match_label_alias_not_label",
+];
 
 pub fn is_known_gap(name: &str) -> bool {
     KNOWN_VERDICT_GAPS.contains(&name) || KNOWN_MESSAGE_GAPS.contains(&name)
@@ -86,9 +92,22 @@ pub fn catalog_with_graph() -> Catalog {
 /// stg_* に加え、cases/ddl_ok.sql の graph と scripts/setup_bq.sql の検証用 graph（ge_*）を登録したカタログ
 pub fn catalog_with_setup_graphs() -> Catalog {
     let mut c = catalog_with_graph();
-    let setup = std::fs::read_to_string(root().join("scripts/setup_bq.sql")).expect("setup_bq.sql");
-    c.add_graph_ddl_script(&setup).unwrap_or_else(|e| panic!("setup ddl registers: {e}"));
+    c.add_graph_ddl_script(&setup_script()).unwrap_or_else(|e| panic!("setup ddl registers: {e}"));
     c
+}
+
+/// scripts/setup_bq.sql の DDL
+pub fn setup_script() -> String {
+    std::fs::read_to_string(root().join("scripts/setup_bq.sql")).expect("setup_bq.sql")
+}
+
+/// case の SQL が scripts/setup_bq.sql で作る検証用 graph（ge_* / lb_*）を参照するか
+pub fn uses_setup_graphs(name: &str) -> bool {
+    let sql = case_sql(name);
+    setup_script()
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("create property graph if not exists "))
+        .any(|graph| sql.contains(graph.trim()))
 }
 
 /// golden のエラー位置（末尾の `at [行:列]`）

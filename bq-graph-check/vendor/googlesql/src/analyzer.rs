@@ -2586,6 +2586,7 @@ impl Module {
     ) -> Result<(), Error> {
         let graph_handle = self.new_property_graph(&graph.name)?;
         self.graph_property_declarations.clear(); // [bq-graph-check patch]
+        self.graph_labels.clear(); // [bq-graph-check patch]
         let mut node_ptrs = Vec::with_capacity(graph.node_tables.len());
         for node in &graph.node_tables {
             let node_ptr = self.add_graph_node_table(
@@ -2709,6 +2710,9 @@ impl Module {
         let mut label_ptrs = Vec::with_capacity(labels.len());
         let mut definition_ptrs =
             Vec::with_capacity(labels.iter().map(|label| label.properties.len()).sum());
+        // [bq-graph-check patch] 1 つの element table の中で、複数のラベルが同じプロパティを公開しても
+        // 定義（definition）は 1 つだけ作る（GoogleSQL は同名プロパティの二重定義を拒否する）
+        let mut defined = std::collections::HashSet::new();
         for label in labels {
             let mut declaration_ptrs = Vec::with_capacity(label.properties.len());
             for property in &label.properties {
@@ -2721,17 +2725,27 @@ impl Module {
                     let declaration =
                         self.new_graph_property_declaration(&property.name, graph_name, property_type)?;
                     self.register_property_declaration(graph, declaration)?;
-                    self.graph_property_declarations.insert(key, declaration);
+                    self.graph_property_declarations.insert(key.clone(), declaration);
                     declaration
                 };
-                let definition =
-                    self.new_graph_property_definition(declaration, &property.value_sql)?;
+                if defined.insert(key) {
+                    let definition =
+                        self.new_graph_property_definition(declaration, &property.value_sql)?;
+                    definition_ptrs.push(definition);
+                }
                 declaration_ptrs.push(declaration);
-                definition_ptrs.push(definition);
             }
-            let label_ptr =
-                self.new_graph_element_label(&label.name, graph_name, &declaration_ptrs)?;
-            self.register_graph_label(graph, label_ptr)?;
+            // [bq-graph-check patch] 同名ラベルは graph 内で 1 つだけ作って element table 間で共有する
+            let label_key = label.name.to_ascii_lowercase();
+            let label_ptr = if let Some(existing) = self.graph_labels.get(&label_key) {
+                *existing
+            } else {
+                let label_ptr =
+                    self.new_graph_element_label(&label.name, graph_name, &declaration_ptrs)?;
+                self.register_graph_label(graph, label_ptr)?;
+                self.graph_labels.insert(label_key, label_ptr);
+                label_ptr
+            };
             label_ptrs.push(label_ptr);
         }
         Ok((label_ptrs, definition_ptrs))

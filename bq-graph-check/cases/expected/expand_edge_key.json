@@ -1,0 +1,23 @@
+{
+  "case": "expand_edge_key",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "Orders_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Placed_paid",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "Placed_amount",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "Customer_customer_id",
+      "type": "INTEGER"
+    }
+  ]
+}

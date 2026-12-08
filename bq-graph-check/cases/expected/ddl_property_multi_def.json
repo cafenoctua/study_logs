@@ -1,0 +1,6 @@
+{
+  "case": "ddl_property_multi_def",
+  "ok": false,
+  "error": "Property 'x' has more than one definition in the element table; use the same property definition or assign different property names at [5:25]",
+  "schema": null
+}

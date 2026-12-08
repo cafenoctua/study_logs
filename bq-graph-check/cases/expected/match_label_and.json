@@ -1,0 +1,15 @@
+{
+  "case": "match_label_and",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "amount",
+      "type": "NUMERIC"
+    }
+  ]
+}

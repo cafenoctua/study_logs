@@ -1,0 +1,6 @@
+{
+  "case": "match_label_bad_prop",
+  "ok": false,
+  "error": "Property nameX is not exposed by element type GRAPH_NODE(`<project>`.dbt_graph_verify.lb_shop)<amount NUMERIC, customer_id INT64, order_id INT64> at [5:12]",
+  "schema": null
+}

@@ -179,17 +179,22 @@ pub fn lineage(sql: &str, catalog: &Catalog) -> anyhow::Result<Vec<LineageEdge>>
                     .chain(graph.edges.iter().map(|e| &e.element))
                     .find(|e| e.alias == col.element)
                     .expect("element");
-                let property = element.properties.iter().find(|p| p.name == col.property).expect("property");
-                // プロパティ式（measure なら集計式）が読む element table の列
+                // プロパティ式（measure なら集計式）が読む element table の列。
+                // プロパティにない KEY 列（GRAPH_EXPAND が足す列）は、その列自身を読む
+                let expr_sql = element
+                    .properties
+                    .iter()
+                    .find(|p| p.name == col.property)
+                    .map_or(col.property.as_str(), |p| p.expr_sql.as_str());
                 let tables = new_module()?.referenced_tables_in(
-                    &format!("select {} from {}.{}", property.expr_sql, element.dataset, element.table),
+                    &format!("select {} from {}.{}", expr_sql, element.dataset, element.table),
                     &to_googlesql_catalog(catalog),
                 )?;
                 for t in tables {
                     for c in t.columns() {
                         edges.push(LineageEdge {
                             output: output.clone(),
-                            via: Some(format!("{dataset}.{graph_name}.{}.{}", element.alias, property.name)),
+                            via: Some(format!("{dataset}.{graph_name}.{}.{}", element.alias, col.property)),
                             source: format!("{}.{}.{}", element.dataset, element.table, c),
                         });
                     }
@@ -320,32 +325,38 @@ fn column_index(columns: &[Column], name: &str) -> u32 {
 fn to_property_graph_def(g: &GraphModel, catalog: &Catalog) -> googlesql::PropertyGraphDef {
     let element_parts = |e: &graph_model::Element| {
         let cols = catalog.table(&e.dataset, &e.table).expect("element table in catalog").to_vec();
-        let label = googlesql::GraphLabelDef {
-            name: e.alias.clone(),
-            properties: e
-                .properties
-                .iter()
-                .filter(|p| p.measure_type.is_none())
-                .map(|p| googlesql::GraphPropertyDef {
-                    name: p.name.clone(),
-                    ty: to_column_type(&p.ty),
-                    value_sql: p.expr_sql.clone(),
-                })
-                .collect(),
-        };
+        // ラベルごとに、そのラベルが公開するプロパティを宣言する（同名プロパティの定義は vendor 側で element ごとに 1 つにまとめる）
+        let labels = e
+            .labels
+            .iter()
+            .map(|l| googlesql::GraphLabelDef {
+                name: l.name.clone(),
+                properties: l
+                    .properties
+                    .iter()
+                    .filter_map(|name| e.properties.iter().find(|p| p.name.eq_ignore_ascii_case(name)))
+                    .filter(|p| p.measure_type.is_none())
+                    .map(|p| googlesql::GraphPropertyDef {
+                        name: p.name.clone(),
+                        ty: to_column_type(&p.ty),
+                        value_sql: p.expr_sql.clone(),
+                    })
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
         let key = e.key.iter().map(|k| column_index(&cols, k)).collect::<Vec<_>>();
-        (cols, key, label)
+        (cols, key, labels)
     };
     let node_tables = g
         .nodes
         .iter()
         .map(|n| {
-            let (cols, key_columns, label) = element_parts(n);
+            let (cols, key_columns, labels) = element_parts(n);
             googlesql::GraphNodeTableDef {
                 name: n.alias.clone(),
                 columns: cols.iter().map(|c| googlesql::ColumnDef { name: c.name.clone(), ty: to_column_type(&c.ty) }).collect(),
                 key_columns,
-                labels: vec![label],
+                labels,
             }
         })
         .collect();
@@ -357,7 +368,7 @@ fn to_property_graph_def(g: &GraphModel, catalog: &Catalog) -> googlesql::Proper
         .edges
         .iter()
         .map(|e| {
-            let (cols, key_columns, label) = element_parts(&e.element);
+            let (cols, key_columns, labels) = element_parts(&e.element);
             let reference = |r: &graph_model::NodeRef| googlesql::GraphNodeReferenceDef {
                 node_table: r.node_alias.clone(),
                 edge_columns: r.edge_columns.iter().map(|c| column_index(&cols, c)).collect(),
@@ -367,7 +378,7 @@ fn to_property_graph_def(g: &GraphModel, catalog: &Catalog) -> googlesql::Proper
                 name: e.element.alias.clone(),
                 columns: cols.iter().map(|c| googlesql::ColumnDef { name: c.name.clone(), ty: to_column_type(&c.ty) }).collect(),
                 key_columns,
-                labels: vec![label],
+                labels,
                 source: reference(&e.source),
                 destination: reference(&e.destination),
             }

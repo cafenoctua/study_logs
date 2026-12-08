@@ -1,0 +1,6 @@
+{
+  "case": "ddl_property_type_conflict",
+  "ok": false,
+  "error": "The property declaration of 'v' has type conflicts. There is an existing declaration of type STRING. There is a conflicting one of type NUMERIC at [6:17]",
+  "schema": null
+}

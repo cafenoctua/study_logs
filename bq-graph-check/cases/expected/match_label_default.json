@@ -1,0 +1,15 @@
+{
+  "case": "match_label_default",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "customer_name",
+      "type": "STRING"
+    },
+    {
+      "name": "name",
+      "type": "STRING"
+    }
+  ]
+}

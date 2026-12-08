@@ -1,0 +1,15 @@
+{
+  "case": "match_label_edge_any",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "paid",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "order_id",
+      "type": "INTEGER"
+    }
+  ]
+}

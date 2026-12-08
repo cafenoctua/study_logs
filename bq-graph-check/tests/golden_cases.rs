@@ -130,3 +130,134 @@ fn ddl_with_unknown_key_column_is_rejected_like_bigquery() {
 fn ddl_measure_over_non_property_column_is_rejected_like_bigquery() {
     assert_rejected_like_bigquery("ddl_measure_non_property", &common::catalog(), "measure");
 }
+
+/// golden がエラーの case: ローカルも拒否し、メッセージ（位置を含む）が BigQuery と完全に一致する
+fn assert_rejected_same_as_bigquery(name: &str, catalog: &Catalog) {
+    let golden = common::golden(name);
+    assert!(!golden.ok, "golden of {name} should be an error");
+    let v = run(name, catalog);
+    common::assert_rejected(&v);
+    assert_eq!(v.error.unwrap(), golden.error.unwrap(), "{name}");
+}
+
+// --- DDL: LABEL 句（cafenoctua/notes#97） ---
+
+#[test]
+fn ddl_shared_label_with_different_properties_is_rejected_like_bigquery() {
+    assert_rejected_same_as_bigquery("ddl_label_props_mismatch", &common::catalog());
+}
+
+#[test]
+fn ddl_property_with_conflicting_types_is_rejected_like_bigquery() {
+    assert_rejected_same_as_bigquery("ddl_property_type_conflict", &common::catalog());
+}
+
+#[test]
+fn ddl_property_defined_twice_in_element_is_rejected_like_bigquery() {
+    assert_rejected_same_as_bigquery("ddl_property_multi_def", &common::catalog());
+}
+
+#[test]
+fn ddl_duplicate_label_in_element_is_rejected_like_bigquery() {
+    assert_rejected_same_as_bigquery("ddl_label_duplicate", &common::catalog());
+}
+
+#[test]
+fn graphs_with_labels_and_edge_properties_register() {
+    // scripts/setup_bq.sql の lb_* graph（複数ラベル・DEFAULT LABEL・共有ラベル・edge プロパティ）を登録できる
+    common::catalog_with_setup_graphs();
+}
+
+// --- GRAPH_TABLE: ラベル指定（scripts/setup_bq.sql の lb_* graph） ---
+
+#[test]
+fn match_by_non_default_labels_with_edge_property_returns_same_schema_as_bigquery() {
+    assert_same_schema("match_label_secondary", &common::catalog_with_setup_graphs());
+}
+
+// BigQuery: "Label Orders not found in property graph lb_shop"
+// ローカル: "Label 'Orders' not found."（判定と位置は一致、文面は既知差分）
+#[test]
+fn match_by_alias_without_default_label_is_rejected_like_bigquery() {
+    assert_rejected_like_bigquery("match_label_alias_not_label", &common::catalog_with_setup_graphs(), "Orders");
+}
+
+#[test]
+#[ignore = "既知差分: 存在しないラベルの文面。BigQuery は `Label Orders not found in property graph lb_shop`、ローカル（GoogleSQL）は `Label 'Orders' not found.`"]
+fn match_by_alias_without_default_label_is_rejected_with_same_message_as_bigquery() {
+    assert_rejected_same_as_bigquery("match_label_alias_not_label", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn match_by_default_label_exposes_properties_of_all_labels_like_bigquery() {
+    assert_same_schema("match_label_default", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn match_by_label_conjunction_returns_same_schema_as_bigquery() {
+    assert_same_schema("match_label_and", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn match_by_label_disjunction_returns_same_schema_as_bigquery() {
+    assert_same_schema("match_label_or", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn match_by_label_conjunction_matching_nothing_is_rejected_like_bigquery() {
+    assert_rejected_same_as_bigquery("match_label_and_empty", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn match_unknown_property_lists_properties_of_all_labels_like_bigquery() {
+    assert_rejected_same_as_bigquery("match_label_bad_prop", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn match_edge_without_label_returns_edge_properties_like_bigquery() {
+    assert_same_schema("match_label_edge_any", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn match_by_label_shared_by_two_node_tables_returns_same_schema_as_bigquery() {
+    assert_same_schema("match_label_shared", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn match_edge_properties_returns_same_schema_as_bigquery() {
+    assert_same_schema("match_edge_props", &common::catalog_with_setup_graphs());
+}
+
+// --- GRAPH_EXPAND: ラベルと edge プロパティ ---
+
+// default label 以外のラベルがあっても BigQuery は受け付け、element ごとに全ラベルのプロパティを
+// `<element 別名>_<プロパティ>` に展開する（ラベル名は列名に出ない）
+#[test]
+fn expand_graph_with_multiple_labels_returns_same_schema_as_bigquery() {
+    assert_same_schema("expand_multi_label", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn expand_graph_with_edge_properties_returns_same_schema_as_bigquery() {
+    assert_same_schema("expand_edge_props", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn expand_edge_property_with_agg_returns_same_schema_as_bigquery() {
+    assert_same_schema("expand_edge_props_agg", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn expand_appends_edge_key_columns_missing_from_properties_like_bigquery() {
+    assert_same_schema("expand_edge_key", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn expand_appends_node_key_columns_missing_from_properties_like_bigquery() {
+    assert_same_schema("expand_node_key", &common::catalog_with_setup_graphs());
+}
+
+#[test]
+fn expand_orders_elements_breadth_first_like_bigquery() {
+    assert_same_schema("expand_bfs_order", &common::catalog_with_setup_graphs());
+}

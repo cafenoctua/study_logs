@@ -48,9 +48,9 @@ bq-graph-check check --catalog <catalog.json | schema_cache/> [--project <id>] [
 ### `compare`: dry run との突き合わせ表
 `cases/*.sql` をローカルで判定し、BigQuery dry run の golden（`cases/expected/`）と並べた表を出す。既定ではこのクレートの `catalog.json` と `cases/` を使う（`--catalog` / `--cases` で変更可）。
 
-golden を BigQuery で作り直す（任意。dataset `dbt_graph_verify` に `stg_orders` / `stg_customers` / `shop_graph` と、`scripts/setup_bq.sql` の検証用 graph（`ge_*`）が必要。dry run なので課金なし）:
+golden を BigQuery で作り直す（任意。dataset `dbt_graph_verify` に `stg_orders` / `stg_customers` / `shop_graph` と、`scripts/setup_bq.sql` の検証用 graph（`ge_*` / `lb_*`）が必要。dry run なので課金なし）:
 ```bash
-bq --project_id=<your-project> query --nouse_legacy_sql < scripts/setup_bq.sql   # 初回だけ。ge_* graph を作る
+bq --project_id=<your-project> query --nouse_legacy_sql < scripts/setup_bq.sql   # 初回（graph を足したとき）だけ。ge_* / lb_* graph を作る
 BQ_PROJECT=<your-project> sh scripts/dryrun.sh
 ```
 golden のエラー文中の project ID は `<project>` に置き換えて保存する（どの project で作り直しても同じ golden になる）。
@@ -75,6 +75,22 @@ OSS の GoogleSQL と BigQuery 本体はずれうるので、`.github/workflows/
 | `expand_agg_non_measure` | `No matching signature for aggregate function AGG` を `agg(` の位置 `[3:3]` で返す | 拒否は同じ。文面と位置（引数の `[3:7]`）が違う（`#[ignore]`） |
 | `expand_two_roots` | `Graph must have at least one valid edge if there are multiple node tables` | 拒否と位置は同じ。文面は `exactly one root` |
 | `expand_in_degree2` | root が 2 つ（`start_node` を指定せよ）を先に報告する | 拒否と位置は同じ。入次数 2 を先に報告する |
+| `match_multihop_bad_label` / `match_label_alias_not_label` | 存在しないラベルは `Label Orders not found in property graph lb_shop` | 拒否と位置は同じ。文面は GoogleSQL の `Label 'Orders' not found.`（`match_label_alias_not_label` の完全一致テストは `#[ignore]`） |
+
+## ラベルと edge プロパティ（cafenoctua/notes#97）
+`LABEL x PROPERTIES (...)`、複数ラベル、`DEFAULT LABEL`、edge のプロパティに対応している。検証用 graph は `scripts/setup_bq.sql` の `lb_*`。dry run で確かめた BigQuery の挙動:
+
+- GRAPH_TABLE
+  - element の別名は、`DEFAULT LABEL`（または LABEL 句なしの `PROPERTIES`）があるときだけラベルになる。ラベルがない別名で `(o:Orders)` とすると `Label ... not found`
+  - ラベル式（`(n:A&B)`、`(n:A|B)`、ラベルなしの `(n)` / `-[e]->`）で参照できるプロパティは、式に当てはまる element table が公開する全プロパティ（ラベル単位ではない）。当てはまる table がない `A&B` は空の型 `GRAPH_NODE(...)<>` になる
+  - 同じラベルを複数の element table で共有できる（プロパティ名の集合が同じなら）
+- GRAPH_EXPAND
+  - default label 以外のラベルがあっても受け付ける（制約ではない）。列名は `<element 別名>_<プロパティ>` で、ラベル名は出ない
+  - element ごとに、全ラベルのプロパティを名前順に並べ、プロパティにない KEY 列を後ろに足す
+  - element は root から幅優先の順に並ぶ。プロパティを持つ edge は行き先の node の直前に並び、`NO PROPERTIES` の edge は出ない
+- DDL（GoogleSQL の解析で BigQuery と同じ文面・位置になる）: 共有ラベルのプロパティ集合の不一致、同名プロパティの型の衝突、element 内での同名プロパティの二重定義、element 内でのラベルの重複
+
+`PROPERTIES ALL COLUMNS` / `PROPERTIES ARE ALL COLUMNS` と、プロパティ句を省略した element はまだモデル化していない（プロパティなしとして扱う）。
 
 ## カタログ（テーブル定義）
 2 つの形式を読める。
@@ -118,7 +134,7 @@ BQ_SCHEMA_DIR=schema_cache cargo test --test catalog_input all_cases_match_golde
 | `src/cli.rs` | `check`（判定・出力・exit code）と `compare`（dry run との突き合わせ表） |
 | `cases/` | 判定対象の SQL と golden（`expected/`） |
 | `scripts/dryrun.sh` | cases を BigQuery の dry run に流して golden を作る |
-| `scripts/setup_bq.sql` | GRAPH_EXPAND の入力制約を dry run で確かめるための検証用 graph（`ge_*`）の DDL |
+| `scripts/setup_bq.sql` | dry run で確かめるための検証用 graph の DDL（GRAPH_EXPAND の入力制約の `ge_*`、ラベルと edge プロパティの `lb_*`） |
 | `scripts/fetch_schema.sh` | dataset のスキーマを `bq show --schema` でキャッシュする |
 | `tests/fixtures/` | 手書きの bq 形式スキーマ（`bq_schema/` は catalog.json と同じ内容、`bq_schema_nested/` は STRUCT / ARRAY / RANGE など） |
 | `catalog.json` | テーブル定義（手書き）。`project` は GRAPH_NODE などの型表示に入る（省略可）。golden の `<project>` はテスト時にこの値へ戻して照合する |

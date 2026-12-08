@@ -1,0 +1,35 @@
+{
+  "case": "expand_edge_props",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "Orders_amount",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "Orders_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Placed_paid",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "Placed_placed_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Placed_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Customer_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Customer_customer_name",
+      "type": "STRING"
+    }
+  ]
+}

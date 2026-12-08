@@ -1,0 +1,23 @@
+{
+  "case": "expand_node_key",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "Orders_amount",
+      "type": "NUMERIC"
+    },
+    {
+      "name": "Orders_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Customer_customer_name",
+      "type": "STRING"
+    },
+    {
+      "name": "Customer_customer_id",
+      "type": "INTEGER"
+    }
+  ]
+}

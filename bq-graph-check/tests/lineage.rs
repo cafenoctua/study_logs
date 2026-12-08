@@ -20,3 +20,15 @@ fn graph_expand_measure_traces_back_to_element_table_column() {
         ]
     );
 }
+
+// GRAPH_EXPAND はプロパティにない KEY 列も `<element>_<列>` として出す（golden `expand_node_key`）。
+// その列はプロパティを経由せず element table の KEY 列そのものをたどる
+#[test]
+fn graph_expand_key_column_traces_back_to_element_table_key() {
+    let sql = "select Customer_customer_id as id from graph_expand('dbt_graph_verify.lb_node_key')";
+    let edges = lineage(sql, &common::catalog_with_setup_graphs()).unwrap();
+    assert_eq!(
+        edges,
+        vec![edge("id", "dbt_graph_verify.lb_node_key.Customer.customer_id", "dbt_graph_verify.stg_customers.customer_id")]
+    );
+}

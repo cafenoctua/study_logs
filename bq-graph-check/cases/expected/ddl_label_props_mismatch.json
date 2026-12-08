@@ -1,0 +1,6 @@
+{
+  "case": "ddl_label_props_mismatch",
+  "ok": false,
+  "error": "The label 'Entity' is defined with different property declarations. There is one instance of this label defined with properties of '[customer_id]'. Another instance is defined with properties of '[order_id]'. You need to use the same set of property names under the same label at [6:5]",
+  "schema": null
+}
