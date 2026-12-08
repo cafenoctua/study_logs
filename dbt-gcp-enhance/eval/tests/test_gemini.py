@@ -87,7 +87,7 @@ class FakeKcChecker:
         self.state = KcState(
             dbt_entry_group="projects/test-proj/locations/us/entryGroups/dbt-metadata-ingestion",
             dbt_entry_count=entries,
-            glossary="projects/test-proj/locations/us/glossaries/dbt-gcp-business",
+            glossary="projects/test-proj/locations/global/glossaries/dbt-gcp-business",
             glossary_exists=glossary,
         )
         self.calls = 0

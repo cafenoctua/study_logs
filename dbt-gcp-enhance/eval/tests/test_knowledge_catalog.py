@@ -29,7 +29,7 @@ class FakeSession:
 
 
 EG = "projects/p/locations/us/entryGroups/dbt-metadata-ingestion"
-GL = "projects/p/locations/us/glossaries/dbt-gcp-business"
+GL = "projects/p/locations/global/glossaries/dbt-gcp-business"
 
 
 def test_settings_defaults_and_overrides():
