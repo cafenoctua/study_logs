@@ -1,0 +1,15 @@
+{
+  "case": "match_where_ok",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "customer_name",
+      "type": "STRING"
+    },
+    {
+      "name": "amount",
+      "type": "NUMERIC"
+    }
+  ]
+}

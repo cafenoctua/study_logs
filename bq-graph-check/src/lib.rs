@@ -58,6 +58,27 @@ impl Catalog {
         Ok(())
     }
 
+    /// `;` 区切りで複数の `CREATE PROPERTY GRAPH` を並べたスクリプト（scripts/setup_bq.sql など）を順に登録する。
+    /// 行頭が `--` の行はコメントとして読み飛ばす。
+    pub fn add_graph_ddl_script(&mut self, script: &str) -> anyhow::Result<()> {
+        for stmt in script.split(';') {
+            let ddl: String = stmt.lines().filter(|l| !l.trim_start().starts_with("--")).collect::<Vec<_>>().join("\n");
+            if !ddl.trim().is_empty() {
+                self.add_graph_ddl(&ddl).map_err(|e| anyhow::anyhow!("{e}\n{ddl}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// golden（scripts/dryrun.sh が project ID を `<project>` に置き換えて保存したもの）の文面を、
+    /// このカタログの project に戻す。project がなければそのまま。
+    pub fn localize_golden(&self, golden_text: &str) -> String {
+        match &self.project {
+            Some(p) => golden_text.replace("<project>", p),
+            None => golden_text.to_string(),
+        }
+    }
+
     pub fn table(&self, dataset: &str, table: &str) -> Option<&[Column]> {
         self.datasets.get(dataset)?.get(table).map(Vec::as_slice)
     }

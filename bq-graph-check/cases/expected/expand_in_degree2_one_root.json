@@ -1,0 +1,31 @@
+{
+  "case": "expand_in_degree2_one_root",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "Orders_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "Orders_order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "CustA_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "CustB_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "AToHub_Hub_customer_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "BToHub_Hub_customer_id",
+      "type": "INTEGER"
+    }
+  ]
+}

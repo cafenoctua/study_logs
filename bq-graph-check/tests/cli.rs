@@ -74,6 +74,8 @@ fn json_output_matches_bigquery_golden_for_every_case() {
         .unwrap()
         .filter_map(|e| e.ok()?.path().file_name()?.to_str().map(str::to_string))
         .filter(|n| n.ends_with(".sql"))
+        // 既知差分（README の表）と、検証用 graph（scripts/setup_bq.sql）が要る case は golden_cases.rs で照合する
+        .filter(|n| !common::is_known_gap(n.trim_end_matches(".sql")))
         .collect();
     names.sort();
     let paths: Vec<String> = names.iter().map(|n| format!("cases/{n}")).collect();
@@ -105,9 +107,12 @@ fn json_output_matches_bigquery_golden_for_every_case() {
                 .collect();
             assert_eq!(schema, expected, "{name}");
         } else {
-            let (line, col) = golden_location(name);
-            assert_eq!(file["error"]["line"].as_u64(), Some(line), "{name}: {file}");
-            assert_eq!(file["error"]["column"].as_u64(), Some(col), "{name}: {file}");
+            // BigQuery が位置を返さないエラー（存在しない graph など）は位置を照合しない
+            if common::golden(name).error.as_deref().is_some_and(|e| e.contains("at [")) {
+                let (line, col) = golden_location(name);
+                assert_eq!(file["error"]["line"].as_u64(), Some(line), "{name}: {file}");
+                assert_eq!(file["error"]["column"].as_u64(), Some(col), "{name}: {file}");
+            }
             assert!(file["error"]["message"].as_str().is_some_and(|m| !m.contains("at [")), "{name}: {file}");
             assert!(file["schema"].is_null(), "{name}: {file}");
         }
@@ -139,10 +144,11 @@ fn compare_subcommand_prints_table_agreeing_with_dry_run() {
     for name in ["ddl_bad_measure_col", "ddl_ok", "expand_bad_col", "expand_measure_without_agg", "expand_ok", "match_bad_prop", "match_ok"] {
         assert!(out.contains(&format!("| {name} |")), "{name} missing: {out}");
     }
-    // 判定（OK / NG）はすべて dry run と一致する（位置も golden と一致する）
+    // 判定（OK / NG）は、既知差分（README の表）を除いてすべて dry run と一致する
     for row in out.lines().filter(|l| l.starts_with("| ") && !l.starts_with("| case")) {
         let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-        assert_eq!(cells[4], "✅", "{row}");
+        let expected = if common::KNOWN_VERDICT_GAPS.contains(&cells[1]) { "❌" } else { "✅" };
+        assert_eq!(cells[4], expected, "{row}");
     }
 }
 

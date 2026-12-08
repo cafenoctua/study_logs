@@ -1,0 +1,6 @@
+{
+  "case": "match_where_bad_type",
+  "ok": false,
+  "error": "No matching signature for operator > for argument types: STRING, INT64 Signature: T1 > T1 Unable to find common supertype for templated argument <T1> Input types for <T1>: {INT64, STRING} at [5:9]",
+  "schema": null
+}

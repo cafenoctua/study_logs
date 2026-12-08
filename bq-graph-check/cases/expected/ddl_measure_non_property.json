@@ -1,0 +1,6 @@
+{
+  "case": "ddl_measure_non_property",
+  "ok": false,
+  "error": "Columns are not supported in graph measure property expressions at [7:19]",
+  "schema": null
+}

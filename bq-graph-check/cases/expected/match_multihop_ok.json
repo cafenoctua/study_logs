@@ -1,0 +1,19 @@
+{
+  "case": "match_multihop_ok",
+  "ok": true,
+  "error": null,
+  "schema": [
+    {
+      "name": "customer_name",
+      "type": "STRING"
+    },
+    {
+      "name": "order_id",
+      "type": "INTEGER"
+    },
+    {
+      "name": "other_order_id",
+      "type": "INTEGER"
+    }
+  ]
+}

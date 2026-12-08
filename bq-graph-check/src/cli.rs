@@ -129,6 +129,10 @@ pub fn run_compare(catalog_path: &Path, cases_dir: &Path) -> anyhow::Result<()> 
     let mut catalog = Catalog::from_json_file(catalog_path)?;
     let t0 = Instant::now();
     catalog.add_graph_ddl(&std::fs::read_to_string(cases_dir.join("ddl_ok.sql"))?)?;
+    // GRAPH_EXPAND の入力制約の case 用の検証用 graph（cases/ の隣の scripts/setup_bq.sql）があれば登録する
+    if let Some(setup) = cases_dir.parent().map(|d| d.join("scripts/setup_bq.sql")).filter(|p| p.exists()) {
+        catalog.add_graph_ddl_script(&std::fs::read_to_string(setup)?)?;
+    }
     println!("graph 登録: {:?}\n", t0.elapsed());
     println!("| case | local | BigQuery dry run | 判定一致 | 位置一致 | local 時間 |");
     println!("|---|---|---|---|---|---|");
@@ -142,8 +146,10 @@ pub fn run_compare(catalog_path: &Path, cases_dir: &Path) -> anyhow::Result<()> 
         let elapsed = t.elapsed();
         let golden: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(cases_dir.join(format!("expected/{name}.json")))?)?;
         let g_ok = golden["ok"].as_bool().unwrap_or(false);
-        let g_err = golden["error"].as_str().unwrap_or("");
-        let local = if v.ok { "OK".to_string() } else { format!("NG: {}", v.error.clone().unwrap_or_default()) };
+        let g_err = catalog.localize_golden(golden["error"].as_str().unwrap_or(""));
+        let g_err = g_err.as_str();
+        // 複数行のエラー（GoogleSQL の signature 候補など）は、golden と同じく空白でつないで 1 行にする
+        let local = if v.ok { "OK".to_string() } else { format!("NG: {}", v.error.clone().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")) };
         let bq = if g_ok { "OK".to_string() } else { format!("NG: {g_err}") };
         let pos = |s: &str| s.rsplit_once("at [").map(|(_, p)| p.trim_end_matches(']').to_string());
         let same_pos = if v.ok && g_ok { "-".into() } else if pos(v.error.as_deref().unwrap_or("")) == pos(g_err) { "✅".to_string() } else { "❌".to_string() };

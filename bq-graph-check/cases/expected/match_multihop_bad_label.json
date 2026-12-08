@@ -1,0 +1,6 @@
+{
+  "case": "match_multihop_bad_label",
+  "ok": false,
+  "error": "Label Customr not found in property graph shop_graph at [4:43]",
+  "schema": null
+}
