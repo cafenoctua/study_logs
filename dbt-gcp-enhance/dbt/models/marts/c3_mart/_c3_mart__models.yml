@@ -1,0 +1,1063 @@
+# C3（Raw Vault → Information Mart）の公開層（cafenoctua/notes#127、M7）
+# - C3 の Gemini エージェントは c3_mart だけを見る。なので c3_mart に自前のテーブルと Graph（c3_graph）を置く
+# - 各モデルは raw_vault（Hub・Link・Satellite）だけを読んで C1 のスターと同じ形（同じテーブル名・列）に組み直す。c1_star（staging・スター）は読まない
+#   c3_mart の中の別のモデルは読む（C1 のモデルが dim_product_version などを読むのと同じ）
+# - モデル名は c3_<C1 のモデル名>、BigQuery のテーブル名（alias）は C1 と同じ（c3_mart.fct_orders など）
+# - contract を enforced にする。テストは C1 と同じもの（ref の先を c3_ のモデルにした）
+#
+# semantic model（MetricFlow）
+# - 1つの dbt プロジェクトでは semantic model・指標の名前が重複できないので、C1 と同じものに c3_ を付ける
+#   - semantic model 名 = モデル名（c3_fct_orders など）
+#   - entity 名も c3_ を付ける（c3_product など）。C1 と同じ entity 名だと MetricFlow が C1 と C3 の semantic model を join できてしまう
+#   - 指標名も c3_ を付ける（c3_line_amount_not_cancelled など）。dimension 名は semantic model の中で閉じるので C1 と同じ
+# - alias が C1 と同じテーブル名なので、gen_graph が ref するモデル名を semantic model の config.meta.gen_graph.ref で明示する
+# - Graph（c3_graph）の名前は C1 の c1_graph と同じにする（Gemini の比較で名前の違いが効かないように）
+#   - ノードのラベル: semantic model の config.meta.gen_graph.label（fct_orders など。c3_ を付けない）
+#   - MEASURE 名: simple 指標の config.meta.gen_graph.measure_name（line_amount_not_cancelled など。c3_ を付けない）
+#   - エッジ名（fct_order_lines_to_fct_orders など）と start_node もラベルから決まるので C1 と同じ
+# - time spine は C1 の dim_date だけ（c3_dim_date には付けない）
+# - エッジの張り方・根は C1 と同じ（dbt/README.md の「C1 の Graph」）
+# - description には「何か」だけを書く（dbt/README.md の「description の書き方」）。どの指標が売上かは用語集に置く
+models:
+  - name: c3_dim_date
+    description: "日付のディメンション。grain: 1行 = 1日（date_day）。2020-01-01〜2021-12-31"
+    config:
+      alias: dim_date
+      schema: c3_mart
+      materialized: table
+      tags: [c3_mart, public]
+      contract:
+        enforced: true
+      meta:
+        grain: [date_day]
+    semantic_model:
+      enabled: true
+      config:
+        meta:
+          gen_graph:
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c3_ を付けない）
+            ref: c3_dim_date
+            label: dim_date
+    agg_time_dimension: calendar_date
+    derived_semantics:
+      dimensions:
+        - name: calendar_date
+          type: time
+          granularity: day
+          expr: date_day
+          description: 日付
+    constraints:
+      - type: primary_key
+        columns: [date_day]
+    columns:
+      - name: date_day
+        description: 日付
+        data_type: date
+        granularity: day
+        entity:
+          type: primary
+          name: c3_date_day
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: year
+        description: 年
+        data_type: int64
+        dimension:
+          type: categorical
+          # year / quarter / month は MetricFlow の予約語（時間の粒度）なので dimension 名を変える
+          name: calendar_year
+      - name: quarter
+        description: 四半期（1〜4）
+        data_type: int64
+        dimension:
+          type: categorical
+          name: calendar_quarter
+      - name: month
+        description: 月（1〜12）
+        data_type: int64
+        dimension:
+          type: categorical
+          name: calendar_month
+      - name: year_month
+        description: 年月（YYYY-MM）
+        data_type: string
+        dimension:
+          type: categorical
+      - name: week_start_date
+        description: その週の月曜日
+        data_type: date
+      - name: day_of_week
+        description: 曜日（1 = 日曜 〜 7 = 土曜）
+        data_type: int64
+        dimension:
+          type: categorical
+      - name: day_of_week_name
+        description: 曜日の略称（Sun〜Sat）
+        data_type: string
+        dimension:
+          type: categorical
+      - name: is_weekend
+        description: 土日か
+        data_type: bool
+        dimension:
+          type: categorical
+
+  - name: c3_dim_product
+    description: |
+      商品のディメンション（現在の状態）。grain: 1行 = 1商品（product_id）。
+      カテゴリ・定価は現在の値（訂正済み）。版ごとの値は dim_product_version にある
+    config:
+      alias: dim_product
+      schema: c3_mart
+      materialized: table
+      tags: [c3_mart, public]
+      contract:
+        enforced: true
+      meta:
+        grain: [product_id]
+    semantic_model:
+      enabled: true
+      config:
+        meta:
+          gen_graph:
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c3_ を付けない）
+            ref: c3_dim_product
+            label: dim_product
+    agg_time_dimension: updated_at
+    constraints:
+      - type: primary_key
+        columns: [product_id]
+    columns:
+      - name: product_id
+        description: 商品 ID。GA4 の item_id と同じ値
+        data_type: string
+        entity:
+          type: primary
+          name: c3_product
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: product_name
+        description: 商品名
+        data_type: string
+        dimension:
+          type: categorical
+      - name: category
+        description: 現在のカテゴリ
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: list_price
+        description: 現在の定価（USD）
+        data_type: numeric
+      - name: updated_at
+        description: PIM で最後に更新された時刻
+        data_type: timestamp
+        granularity: day
+        dimension:
+          type: time
+    metrics:
+      - name: c3_product_count
+        description: 商品の数（product_id の重複なしの数）
+        type: simple
+        agg: count_distinct
+        expr: product_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: product_count
+
+  - name: c3_dim_product_version
+    description: |
+      商品の版のディメンション。grain: 1行 = 1商品の1版（product_version_key）。
+      raw_vault.sat_product（PIM の履歴の届いた行）のうち、版ごとに最後に届いた内容の行。版の有効期間（valid_from〜valid_to）は同じ商品の中で重ならない。
+      fct_order_lines.product_version_key がつながる（注文した時刻に有効だった版）
+    config:
+      alias: dim_product_version
+      schema: c3_mart
+      materialized: table
+      tags: [c3_mart, public]
+      contract:
+        enforced: true
+      meta:
+        grain: [product_version_key]
+    semantic_model:
+      enabled: true
+      config:
+        meta:
+          gen_graph:
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c3_ を付けない）
+            ref: c3_dim_product_version
+            label: dim_product_version
+    agg_time_dimension: valid_from
+    constraints:
+      - type: primary_key
+        columns: [product_version_key]
+    columns:
+      - name: product_version_key
+        description: 版のキー（product_id|valid_from の日付）
+        data_type: string
+        entity:
+          type: primary
+          name: c3_product_version
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: product_id
+        description: 商品 ID（dim_product）
+        data_type: string
+        # dim_product へのエッジは張らない。fct_order_lines から dim_product に2通りでたどり着き、列が分かれる
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('c3_dim_product')
+                field: product_id
+      - name: category
+        description: その版のカテゴリ
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: list_price
+        description: その版の定価（USD）
+        data_type: numeric
+        dimension:
+          type: categorical
+      - name: previous_list_price
+        description: 同じ商品の1つ前の版（valid_from の順）の定価（USD）。最初の版は NULL
+        data_type: numeric
+        dimension:
+          type: categorical
+      - name: valid_from
+        description: 版が効き始める時刻（America/Los_Angeles の0時）
+        data_type: timestamp
+        granularity: day
+        dimension:
+          type: time
+        data_tests:
+          - not_null
+      - name: valid_to
+        description: 版が効かなくなる時刻（次の版の valid_from）。最新の版は NULL
+        data_type: timestamp
+        granularity: day
+        dimension:
+          type: time
+      - name: recorded_at
+        description: その版の内容が PIM に届いた時刻
+        data_type: timestamp
+
+  - name: c3_fct_orders
+    description: |
+      注文のファクト。grain: 1行 = 1注文（order_id）。ソースは OMS の注文ヘッダ。
+      GA4 に同じ transaction_id の purchase がない注文は is_measured_in_ga4 = false
+    config:
+      alias: fct_orders
+      schema: c3_mart
+      materialized: table
+      tags: [c3_mart, public]
+      contract:
+        enforced: true
+      meta:
+        grain: [order_id]
+    semantic_model:
+      enabled: true
+      config:
+        meta:
+          gen_graph:
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c3_ を付けない）
+            ref: c3_fct_orders
+            label: fct_orders
+    agg_time_dimension: order_date
+    derived_semantics:
+      entities:
+        # order_date の列は時間の dimension にしているので、dim_date へのキーは式で足す
+        - name: c3_date_day
+          type: foreign
+          expr: order_date
+          description: 注文日（America/Los_Angeles）。dim_date の date_day
+    constraints:
+      - type: primary_key
+        columns: [order_id]
+    columns:
+      - name: order_id
+        description: 注文 ID。GA4 の transaction_id と同じ値（計測漏れの注文は GA4 にない ID）
+        data_type: string
+        entity:
+          type: primary
+          # order は BigQuery の予約語で、MetricFlow が生成する SQL（AS order）が通らないので sales_order にする
+          name: c3_sales_order
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: user_pseudo_id
+        description: 注文した端末の ID（GA4 の user_pseudo_id）
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: session_key
+        description: 購入した GA4 のセッション（fct_sessions）。計測漏れの注文は NULL
+        data_type: string
+        entity:
+          type: foreign
+          name: c3_session
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('c3_fct_sessions')
+                field: session_key
+      - name: ordered_at
+        description: 注文した時刻（UTC）
+        data_type: timestamp
+      - name: order_date
+        description: 注文日（America/Los_Angeles）。dim_date の date_day
+        data_type: date
+        granularity: day
+        dimension:
+          type: time
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('c3_dim_date')
+                field: date_day
+      - name: order_status
+        description: 状態（completed / cancelled）
+        data_type: string
+        dimension:
+          type: categorical
+      - name: is_cancelled
+        description: order_status = 'cancelled' か
+        data_type: bool
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: is_measured_in_ga4
+        description: GA4 に同じ transaction_id の purchase があるか
+        data_type: bool
+        dimension:
+          type: categorical
+      - name: line_count
+        description: 明細の数
+        data_type: int64
+      - name: item_quantity
+        description: 数量の合計
+        data_type: int64
+      - name: merchandise_amount
+        description: 商品金額（明細金額の合計。税・送料を含まない）
+        data_type: numeric
+      - name: shipping_fee
+        description: 送料
+        data_type: numeric
+      - name: tax_amount
+        description: 税
+        data_type: numeric
+      - name: total_amount
+        description: 請求額（merchandise_amount + shipping_fee + tax_amount）
+        data_type: numeric
+    metrics:
+      - name: c3_order_count
+        description: 注文の数（order_id の数）
+        type: simple
+        agg: count
+        expr: order_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: order_count
+      - name: c3_order_count_not_cancelled
+        description: is_cancelled = false の注文の数
+        type: simple
+        agg: count
+        expr: case when not is_cancelled then order_id end
+        config:
+          meta:
+            gen_graph:
+              measure_name: order_count_not_cancelled
+      - name: c3_merchandise_amount_total
+        description: merchandise_amount の合計（USD）
+        type: simple
+        agg: sum
+        expr: merchandise_amount
+        config:
+          meta:
+            gen_graph:
+              measure_name: merchandise_amount_total
+      - name: c3_total_amount_total
+        description: total_amount の合計（USD）
+        type: simple
+        agg: sum
+        expr: total_amount
+        config:
+          meta:
+            gen_graph:
+              measure_name: total_amount_total
+
+  - name: c3_fct_order_lines
+    description: |
+      注文明細のファクト。grain: 1行 = 1注文の1明細（order_line_id = order_id-line_number）。
+      product_id は dim_product（商品の現在の状態）、product_version_key は dim_product_version（注文した時刻に有効だった版）につながる
+    config:
+      alias: fct_order_lines
+      schema: c3_mart
+      materialized: table
+      tags: [c3_mart, public]
+      contract:
+        enforced: true
+      meta:
+        grain: [order_line_id]
+    semantic_model:
+      enabled: true
+      config:
+        meta:
+          gen_graph:
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c3_ を付けない）
+            ref: c3_fct_order_lines
+            label: fct_order_lines
+    agg_time_dimension: order_date
+    constraints:
+      - type: primary_key
+        columns: [order_line_id]
+    columns:
+      - name: order_line_id
+        description: 明細のキー（order_id-line_number）
+        data_type: string
+        entity:
+          type: primary
+          name: c3_order_line
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: order_id
+        description: 注文 ID（fct_orders）
+        data_type: string
+        entity:
+          type: foreign
+          name: c3_sales_order
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('c3_fct_orders')
+                field: order_id
+      - name: line_number
+        description: 注文の中の明細番号
+        data_type: int64
+      - name: product_id
+        description: 商品 ID（dim_product）
+        data_type: string
+        entity:
+          type: foreign
+          name: c3_product
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('c3_dim_product')
+                field: product_id
+      - name: product_version_key
+        description: 注文した時刻に有効だった商品の版（dim_product_version）
+        data_type: string
+        entity:
+          type: foreign
+          name: c3_product_version
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('c3_dim_product_version')
+                field: product_version_key
+      - name: user_pseudo_id
+        description: 注文した端末の ID
+        data_type: string
+      - name: ordered_at
+        description: 注文した時刻（UTC）
+        data_type: timestamp
+      - name: order_date
+        description: 注文日（America/Los_Angeles）。dim_date の date_day
+        data_type: date
+        # dim_date へのエッジは張らない（fct_orders 経由でたどれる）
+        granularity: day
+        dimension:
+          type: time
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('c3_dim_date')
+                field: date_day
+      - name: is_cancelled
+        description: 注文の order_status = 'cancelled' か（fct_orders.is_cancelled と同じ）
+        data_type: bool
+        dimension:
+          type: categorical
+      - name: quantity
+        description: 数量
+        data_type: int64
+      - name: unit_price
+        description: 単価（注文した時点の定価）
+        data_type: numeric
+      - name: line_amount
+        description: 明細金額（unit_price × quantity）
+        data_type: numeric
+    metrics:
+      - name: c3_order_line_count
+        description: 明細の数（order_line_id の数）
+        type: simple
+        agg: count
+        expr: order_line_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: order_line_count
+      - name: c3_quantity_total
+        description: quantity の合計
+        type: simple
+        agg: sum
+        expr: quantity
+        config:
+          meta:
+            gen_graph:
+              measure_name: quantity_total
+      - name: c3_quantity_not_cancelled
+        description: is_cancelled = false の明細の quantity の合計
+        type: simple
+        agg: sum
+        expr: case when not is_cancelled then quantity else 0 end
+        config:
+          meta:
+            gen_graph:
+              measure_name: quantity_not_cancelled
+      - name: c3_line_amount_total
+        description: line_amount の合計（USD）
+        type: simple
+        agg: sum
+        expr: line_amount
+        config:
+          meta:
+            gen_graph:
+              measure_name: line_amount_total
+      - name: c3_line_amount_not_cancelled
+        description: is_cancelled = false の明細の line_amount の合計（USD）
+        type: simple
+        agg: sum
+        expr: case when not is_cancelled then line_amount else 0 end
+        config:
+          meta:
+            gen_graph:
+              measure_name: line_amount_not_cancelled
+
+  - name: c3_fct_returns
+    description: |
+      返品のファクト。grain: 1行 = 1返品（return_id）。明細の1行の一部または全部を返す
+    config:
+      alias: fct_returns
+      schema: c3_mart
+      materialized: table
+      tags: [c3_mart, public]
+      contract:
+        enforced: true
+      meta:
+        grain: [return_id]
+    semantic_model:
+      enabled: true
+      config:
+        meta:
+          gen_graph:
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c3_ を付けない）
+            ref: c3_fct_returns
+            label: fct_returns
+    agg_time_dimension: return_date
+    constraints:
+      - type: primary_key
+        columns: [return_id]
+    columns:
+      - name: return_id
+        description: 返品 ID
+        data_type: string
+        entity:
+          type: primary
+          name: c3_return
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: order_line_id
+        description: 返品した明細（fct_order_lines）
+        data_type: string
+        # fct_order_lines へのエッジは張らない。張ると fct_returns が唯一の根になり、
+        # start_node なしの GRAPH_EXPAND が「返品のある明細」だけを返す（dbt/README.md の「C1 の Graph」）
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('c3_fct_order_lines')
+                field: order_line_id
+      - name: order_id
+        description: 注文 ID（fct_orders）
+        data_type: string
+        entity:
+          type: foreign
+          name: c3_sales_order
+      - name: product_id
+        description: 商品 ID（dim_product）
+        data_type: string
+        entity:
+          type: foreign
+          name: c3_product
+      - name: user_pseudo_id
+        description: 注文した端末の ID
+        data_type: string
+        dimension:
+          type: categorical
+      - name: returned_at
+        description: 返品した時刻（UTC）
+        data_type: timestamp
+      - name: return_date
+        description: 返品日（America/Los_Angeles）。dim_date の date_day
+        data_type: date
+        # dim_date へのエッジは張らない（fct_orders 経由の注文日と2通りになる）
+        granularity: day
+        dimension:
+          type: time
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('c3_dim_date')
+                field: date_day
+      - name: return_quantity
+        description: 返品した数量
+        data_type: int64
+      - name: refund_amount
+        description: 返金額（unit_price × return_quantity）
+        data_type: numeric
+    metrics:
+      - name: c3_return_count
+        description: 返品の数（return_id の数）
+        type: simple
+        agg: count
+        expr: return_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: return_count
+      - name: c3_return_quantity_total
+        description: return_quantity の合計
+        type: simple
+        agg: sum
+        expr: return_quantity
+        config:
+          meta:
+            gen_graph:
+              measure_name: return_quantity_total
+      - name: c3_refund_amount_total
+        description: refund_amount の合計（USD）
+        type: simple
+        agg: sum
+        expr: refund_amount
+        config:
+          meta:
+            gen_graph:
+              measure_name: refund_amount_total
+
+  - name: c3_fct_sessions
+    description: |
+      GA4 のセッションのファクト。grain: 1行 = 1セッション（session_key = user_pseudo_id-ga_session_id）。
+      端末単位（会員への紐づけはしていない）
+    config:
+      alias: fct_sessions
+      schema: c3_mart
+      materialized: table
+      tags: [c3_mart, public]
+      contract:
+        enforced: true
+      meta:
+        grain: [session_key]
+    semantic_model:
+      enabled: true
+      config:
+        meta:
+          gen_graph:
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c3_ を付けない）
+            ref: c3_fct_sessions
+            label: fct_sessions
+    agg_time_dimension: session_date
+    constraints:
+      - type: primary_key
+        columns: [session_key]
+    columns:
+      - name: session_key
+        description: セッションのキー
+        data_type: string
+        entity:
+          type: primary
+          name: c3_session
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: user_pseudo_id
+        description: 端末の ID
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: ga_session_number
+        description: 端末の何回目のセッションか
+        data_type: int64
+      - name: session_date
+        description: セッションの日付（America/Los_Angeles）。dim_date の date_day
+        data_type: date
+        # dim_date へのエッジは張らない（fct_orders → fct_sessions とつながるので、注文日と2通りになる）
+        granularity: day
+        dimension:
+          type: time
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('c3_dim_date')
+                field: date_day
+      - name: session_start_at
+        description: セッションの最初のイベントの時刻（UTC）
+        data_type: timestamp
+      - name: session_end_at
+        description: セッションの最後のイベントの時刻（UTC）
+        data_type: timestamp
+      - name: event_count
+        description: イベント数
+        data_type: int64
+      - name: page_view_count
+        description: page_view の数
+        data_type: int64
+      - name: view_item_count
+        description: view_item の数
+        data_type: int64
+      - name: add_to_cart_count
+        description: add_to_cart の数
+        data_type: int64
+      - name: purchase_event_count
+        description: GA4 の purchase イベントの数
+        data_type: int64
+      - name: has_purchase
+        description: purchase があったか
+        data_type: bool
+        dimension:
+          type: categorical
+      - name: device_category
+        description: 端末の種類
+        data_type: string
+        dimension:
+          type: categorical
+      - name: country
+        description: 国
+        data_type: string
+        dimension:
+          type: categorical
+      - name: traffic_source
+        description: 流入元
+        data_type: string
+        dimension:
+          type: categorical
+      - name: traffic_medium
+        description: 流入メディア
+        data_type: string
+        dimension:
+          type: categorical
+    metrics:
+      - name: c3_session_count
+        description: セッションの数（session_key の数）
+        type: simple
+        agg: count
+        expr: session_key
+        config:
+          meta:
+            gen_graph:
+              measure_name: session_count
+      - name: c3_purchase_session_count
+        description: has_purchase = true のセッションの数
+        type: simple
+        agg: sum_boolean
+        expr: has_purchase
+        config:
+          meta:
+            gen_graph:
+              measure_name: purchase_session_count
+      - name: c3_page_view_total
+        description: page_view_count の合計
+        type: simple
+        agg: sum
+        expr: page_view_count
+        config:
+          meta:
+            gen_graph:
+              measure_name: page_view_total
+
+  - name: c3_fct_item_views
+    description: |
+      商品閲覧のファクト。grain: 1行 = GA4 の1つの view_item イベントの1商品（event_item_key）。
+      ソースは GA4 の view_item イベントの items。端末単位（会員への紐づけはしていない）
+    config:
+      alias: fct_item_views
+      schema: c3_mart
+      materialized: table
+      tags: [c3_mart, public]
+      contract:
+        enforced: true
+      meta:
+        grain: [event_item_key]
+    semantic_model:
+      enabled: true
+      config:
+        meta:
+          gen_graph:
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c3_ を付けない）
+            ref: c3_fct_item_views
+            label: fct_item_views
+    agg_time_dimension: view_date
+    constraints:
+      - type: primary_key
+        columns: [event_item_key]
+    columns:
+      - name: event_item_key
+        description: キー（event_key-item_index）
+        data_type: string
+        entity:
+          type: primary
+          name: c3_item_view
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: event_key
+        description: GA4 のイベントのキー
+        data_type: string
+      - name: user_pseudo_id
+        description: 閲覧した端末の ID（GA4 の user_pseudo_id。OMS の注文の user_pseudo_id と同じ値）
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: session_key
+        description: 閲覧した GA4 のセッション（fct_sessions）。GA4 に ga_session_id がないイベントは NULL
+        data_type: string
+        entity:
+          type: foreign
+          name: c3_session
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('c3_fct_sessions')
+                field: session_key
+      - name: product_id
+        description: 閲覧した商品の ID（GA4 の item_id。dim_product の product_id と同じ値）。無効値は NULL
+        data_type: string
+        entity:
+          type: foreign
+          name: c3_product
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('c3_dim_product')
+                field: product_id
+      - name: viewed_at
+        description: 閲覧した時刻（UTC）
+        data_type: timestamp
+      - name: view_date
+        description: 閲覧した日付（GA4 の event_date。America/Los_Angeles）。dim_date の date_day
+        data_type: date
+        # dim_date へのエッジは張らない（fct_sessions の日付と同じく、時間の dimension として持つ）
+        granularity: day
+        dimension:
+          type: time
+        data_tests:
+          - not_null
+    metrics:
+      - name: c3_item_view_count
+        description: 行の数（event_item_key の数）
+        type: simple
+        agg: count
+        expr: event_item_key
+        config:
+          meta:
+            gen_graph:
+              measure_name: item_view_count
+      - name: c3_item_view_device_count
+        description: user_pseudo_id の重複なしの数
+        type: simple
+        agg: count_distinct
+        expr: user_pseudo_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: item_view_device_count
+
+  - name: c3_fct_category_device_activity
+    description: |
+      カテゴリ × 端末の集計ファクト。grain: 1行 = 1カテゴリ × 1端末（category_device_key = category|user_pseudo_id）。
+      カテゴリは dim_product の category（現在の値）。データの全期間で、GA4 の view_item・purchase の商品の数と、OMS の注文明細の数を持つ。
+      どれか1つでも1以上の組だけがある
+    config:
+      alias: fct_category_device_activity
+      schema: c3_mart
+      materialized: table
+      tags: [c3_mart, public]
+      contract:
+        enforced: true
+      meta:
+        grain: [category, user_pseudo_id]
+    semantic_model:
+      enabled: true
+      config:
+        meta:
+          gen_graph:
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c3_ を付けない）
+            ref: c3_fct_category_device_activity
+            label: fct_category_device_activity
+    agg_time_dimension: first_viewed_date
+    constraints:
+      - type: primary_key
+        columns: [category_device_key]
+    columns:
+      - name: category_device_key
+        description: キー（category|user_pseudo_id）
+        data_type: string
+        entity:
+          type: primary
+          name: c3_category_device
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: category
+        description: カテゴリ（dim_product の category。現在の値）
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: user_pseudo_id
+        description: 端末の ID（GA4 の user_pseudo_id。OMS の注文では ga_client_id）
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: view_item_count
+        description: そのカテゴリの商品の view_item の数（fct_item_views の行数）
+        data_type: int64
+      - name: first_viewed_at
+        description: そのカテゴリの商品を最初に閲覧した時刻（UTC）。閲覧がなければ NULL
+        data_type: timestamp
+      - name: first_viewed_date
+        description: そのカテゴリの商品を最初に閲覧した日付（fct_item_views の view_date。America/Los_Angeles）。閲覧がなければ NULL
+        data_type: date
+        granularity: day
+        dimension:
+          type: time
+      - name: ga4_purchase_item_count
+        description: そのカテゴリの商品の、GA4 の purchase イベントの商品の数（raw_vault.nh_link_ga4_event_item のうち purchase のイベントの行数）
+        data_type: int64
+      - name: oms_order_line_count
+        description: そのカテゴリの商品の、OMS の注文明細の数（fct_order_lines の行数）
+        data_type: int64
+      - name: oms_order_line_count_not_cancelled
+        description: oms_order_line_count のうち、is_cancelled = false の明細の数
+        data_type: int64
+      - name: first_ordered_at
+        description: そのカテゴリの商品を最初に注文した時刻（UTC）。注文がなければ NULL
+        data_type: timestamp
+    metrics:
+      - name: c3_viewed_device_count
+        description: view_item_count > 0 の行の数
+        type: simple
+        agg: count
+        expr: case when view_item_count > 0 then category_device_key end
+        config:
+          meta:
+            gen_graph:
+              measure_name: viewed_device_count
+      - name: c3_viewed_ordered_device_count
+        description: view_item_count > 0 かつ oms_order_line_count > 0 の行の数
+        type: simple
+        agg: count
+        expr: case when view_item_count > 0 and oms_order_line_count > 0 then category_device_key end
+        config:
+          meta:
+            gen_graph:
+              measure_name: viewed_ordered_device_count
+      - name: c3_viewed_ordered_device_count_not_cancelled
+        description: view_item_count > 0 かつ oms_order_line_count_not_cancelled > 0 の行の数
+        type: simple
+        agg: count
+        expr: case when view_item_count > 0 and oms_order_line_count_not_cancelled > 0 then category_device_key end
+        config:
+          meta:
+            gen_graph:
+              measure_name: viewed_ordered_device_count_not_cancelled
+      - name: c3_viewed_ga4_purchased_device_count
+        description: view_item_count > 0 かつ ga4_purchase_item_count > 0 の行の数
+        type: simple
+        agg: count
+        expr: case when view_item_count > 0 and ga4_purchase_item_count > 0 then category_device_key end
+        config:
+          meta:
+            gen_graph:
+              measure_name: viewed_ga4_purchased_device_count
+
+  # C3 の Graph（graph/c3_graph.sql）。scripts/gen_graph で上の semantic model（c3_*）だけから生成する。手で編集しない
+  # ラベル・MEASURE 名を C1 と同じにしたので、c3_graph.sql は c1_graph.sql と ref() の先だけが違う
+  # Graph は列を持たないので contract は付けない
+  - name: c3_graph
+    description: C3 の Property Graph（c3_mart のテーブルをノード・エッジにしたもの。semantic model から生成）
+    config:
+      schema: c3_mart
+      tags: [c3_mart, public, graph]
+      contract:
+        enforced: false
+
+# 複数の semantic model にまたがる指標（MetricFlow にだけ置く。ratio は Graph の MEASURE に生成されない）
+metrics:
+  - name: c3_quantity_per_order_not_cancelled
+    description: c3_quantity_not_cancelled / c3_order_count_not_cancelled
+    type: ratio
+    numerator: c3_quantity_not_cancelled
+    denominator: c3_order_count_not_cancelled
+  - name: c3_line_amount_per_order_not_cancelled
+    description: c3_line_amount_not_cancelled / c3_order_count_not_cancelled（USD）
+    type: ratio
+    numerator: c3_line_amount_not_cancelled
+    denominator: c3_order_count_not_cancelled
+  - name: c3_viewed_ordered_device_rate_not_cancelled
+    description: c3_viewed_ordered_device_count_not_cancelled / c3_viewed_device_count
+    type: ratio
+    numerator: c3_viewed_ordered_device_count_not_cancelled
+    denominator: c3_viewed_device_count
+
