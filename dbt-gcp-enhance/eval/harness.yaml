@@ -42,27 +42,77 @@ prompt_template: |-
 # 採点では、回答 SQL がここにないテーブル・Graph を参照したら「混入」として誤答とは別に記録する（正答率から外す）
 #   measures: true の構成だけ MEASURE( / AGG( を使ってよい。GRAPH_TABLE / GRAPH_EXPAND は property_graphs がある構成だけ
 # テーブルは `dataset.table`、Graph は `dataset.graph`（プロジェクトは --project）
-# TODO: dbt のモデル（M1〜M10）ができたら名前を埋める
+# 公開層の Mart は C0・C1・C3・C4 で同じ9テーブル（テーブル名も同じ。データセットだけが違う）
+# フェーズ B（M9・M10）で会員のテーブルを足す
 configs:
-  C0:   # スター + 素の SQL（Graph なし）
-    tables: []          # c1_star の Mart（例: c1_star.fct_order_lines, c1_star.dim_product）
+  C0:   # スター + 素の SQL（Graph なし）。C1 と同じ c1_star の Mart
+    tables:
+      - c1_star.fct_orders
+      - c1_star.fct_order_lines
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.fct_item_views
+      - c1_star.fct_category_device_activity
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.dim_date
     property_graphs: []
     measures: false
   C1:   # スター + Measures
-    tables: []          # C0 と同じ c1_star の Mart
-    property_graphs: [] # 例: c1_star.<graph>
+    tables:
+      - c1_star.fct_orders
+      - c1_star.fct_order_lines
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.fct_item_views
+      - c1_star.fct_category_device_activity
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.dim_date
+    property_graphs:
+      - c1_star.c1_graph
     measures: true
-  C2:   # Raw Vault の上に直接 Graph（Graph と履歴 view だけ）
-    tables: []          # c2_graph の履歴 view
-    property_graphs: [] # 例: c2_graph.<graph>
-    measures: false
+  C2:   # Raw Vault の上に直接 Graph。Graph 3つ（GQL 用の全体、GRAPH_EXPAND 用の注文・商品と GA4）と履歴 view
+    # GRAPH_EXPAND はノード・エッジが10を超える Graph を受け付けないので Graph を分けている（cafenoctua/notes#142）
+    # Graph のノードのテーブルは raw_vault にあるが、Graph を通して読むのは公開層の内側。raw_vault を直接参照したら混入
+    tables:
+      - c2_graph.c2_sat_order_history
+      - c2_graph.c2_sat_order_line_history
+      - c2_graph.c2_sat_product_history
+      - c2_graph.c2_sat_product_state_history
+      - c2_graph.c2_session_attributes
+    property_graphs:
+      - c2_graph.c2_graph
+      - c2_graph.c2_graph_orders
+      - c2_graph.c2_graph_ga4
+    measures: true      # C2 の Graph にも生の列の COUNT・SUM の Measures がある
   C3:   # Raw Vault → Information Mart + Measures + Graph
-    tables: []          # c3_mart の Mart
-    property_graphs: []
+    tables:
+      - c3_mart.fct_orders
+      - c3_mart.fct_order_lines
+      - c3_mart.fct_returns
+      - c3_mart.fct_sessions
+      - c3_mart.fct_item_views
+      - c3_mart.fct_category_device_activity
+      - c3_mart.dim_product
+      - c3_mart.dim_product_version
+      - c3_mart.dim_date
+    property_graphs:
+      - c3_mart.c3_graph
     measures: true
   C4:   # 選択的 Vault → Mart + Measures + Graph
-    tables: []          # c4_mart の Mart
-    property_graphs: []
+    tables:
+      - c4_mart.fct_orders
+      - c4_mart.fct_order_lines
+      - c4_mart.fct_returns
+      - c4_mart.fct_sessions
+      - c4_mart.fct_item_views
+      - c4_mart.fct_category_device_activity
+      - c4_mart.dim_product
+      - c4_mart.dim_product_version
+      - c4_mart.dim_date
+    property_graphs:
+      - c4_mart.c4_graph
     measures: true
 
 # 段階（H5: dbt の意味を Knowledge Catalog に入れると Gemini の正答率が上がるか）

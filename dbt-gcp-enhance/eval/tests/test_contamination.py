@@ -129,6 +129,7 @@ def test_undefined_layer_cannot_be_judged():
 def test_load_allowed_from_harness(tmp_path):
     data = yaml.safe_load(DEFAULT_HARNESS_PATH.read_text(encoding="utf-8"))
     data["configs"]["C1"] = {"tables": ["c1_star.fct_order_lines"], "property_graphs": ["c1_star.sales_graph"], "measures": True}
+    data["configs"]["C0"] = {"tables": [], "property_graphs": []}
     path = tmp_path / "harness.yaml"
     path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
     allowed = load_allowed(path, project=P)
@@ -136,8 +137,9 @@ def test_load_allowed_from_harness(tmp_path):
     assert not allowed["C0"].defined
     repo = load_allowed(project=P)
     assert set(repo) == {"C0", "C1", "C2", "C3", "C4"}
-    assert repo["C1"].measures and repo["C3"].measures and repo["C4"].measures
-    assert not repo["C0"].measures and not repo["C2"].measures
+    assert repo["C1"].measures and repo["C2"].measures and repo["C3"].measures and repo["C4"].measures
+    assert not repo["C0"].measures
+    assert all(repo[n].defined for n in ("C0", "C1", "C2", "C3", "C4"))
 
 
 # --- 採点と集計 -------------------------------------------------------------------
