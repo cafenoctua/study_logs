@@ -5,7 +5,10 @@
 # - description は Knowledge Catalog の上限が 1KB（UTF-8）。日本語だと 300 字くらいまで
 # - columns: 用語を紐づける BigQuery の列（データセット.テーブル.列）
 #   - 紐づけるのは var.business_glossary_link_datasets に入れたデータセットの列だけ
-#   - C3 / C4 の Mart ができたら、ここに c3_mart.* / c4_mart.* の列を足し、変数にデータセットを足す
+#   - C0・C1（c1_star）・C3（c3_mart）・C4（c4_mart）の Mart は同じテーブル・列なので、同じ列を3つのデータセットに書く
+#   - C2（c2_graph）は公開層の view の列に紐づける。Graph のノードのテーブル（raw_vault）には紐づけない
+#     （raw_vault は公開層の外。返品・端末・購入者のように view に列がない用語は、C2 では紐づけがない）
+#   - dim_product_scd2 は公開層に入れていない（C3・C4 にない）ので、商品の版は dim_product_version に紐づける
 #   - データエージェントが1テーブルから読む用語は 10 個まで。glossary.tf で1テーブル 10 用語を超えたら止める
 
 categories:
@@ -33,6 +36,9 @@ terms:
       注文の正は OMS で、GA4 の purchase イベントは注文の数え方に使わない（計測漏れがあり、テスト注文も含むため）。
     columns:
       - c1_star.fct_orders.order_id
+      - c3_mart.fct_orders.order_id
+      - c4_mart.fct_orders.order_id
+      - c2_graph.c2_sat_order_history.order_status
 
   cancelled-order:
     display_name: キャンセル
@@ -44,6 +50,13 @@ terms:
       - c1_star.fct_orders.order_status
       - c1_star.fct_orders.is_cancelled
       - c1_star.fct_order_lines.is_cancelled
+      - c3_mart.fct_orders.order_status
+      - c3_mart.fct_orders.is_cancelled
+      - c3_mart.fct_order_lines.is_cancelled
+      - c4_mart.fct_orders.order_status
+      - c4_mart.fct_orders.is_cancelled
+      - c4_mart.fct_order_lines.is_cancelled
+      - c2_graph.c2_sat_order_history.order_status
 
   test-order:
     display_name: テスト注文
@@ -53,6 +66,9 @@ terms:
       GA4 には purchase イベントとして記録されるが、OMS には存在しないものもある。テスト注文は集計に含めない。
     columns:
       - c1_star.fct_orders.is_cancelled
+      - c3_mart.fct_orders.is_cancelled
+      - c4_mart.fct_orders.is_cancelled
+      - c2_graph.c2_sat_order_history.order_status
 
   order-date:
     display_name: 注文日
@@ -63,6 +79,11 @@ terms:
     columns:
       - c1_star.fct_orders.order_date
       - c1_star.fct_order_lines.order_date
+      - c3_mart.fct_orders.order_date
+      - c3_mart.fct_order_lines.order_date
+      - c4_mart.fct_orders.order_date
+      - c4_mart.fct_order_lines.order_date
+      - c2_graph.c2_sat_order_history.order_date
 
   # ---- 売上と金額 ----
   sales-amount:
@@ -74,6 +95,12 @@ terms:
     columns:
       - c1_star.fct_order_lines.line_amount
       - c1_star.fct_orders.merchandise_amount
+      - c3_mart.fct_order_lines.line_amount
+      - c3_mart.fct_orders.merchandise_amount
+      - c4_mart.fct_order_lines.line_amount
+      - c4_mart.fct_orders.merchandise_amount
+      - c2_graph.c2_sat_order_line_history.line_amount
+      - c2_graph.c2_sat_order_history.merchandise_amount
 
   refund-amount:
     display_name: 返金額
@@ -83,6 +110,8 @@ terms:
       純売上を出すときは、返品日ではなく、元の注文（の注文日）に付けて差し引く。
     columns:
       - c1_star.fct_returns.refund_amount
+      - c3_mart.fct_returns.refund_amount
+      - c4_mart.fct_returns.refund_amount
 
   net-sales:
     display_name: 純売上
@@ -93,6 +122,10 @@ terms:
     columns:
       - c1_star.fct_order_lines.line_amount
       - c1_star.fct_returns.refund_amount
+      - c3_mart.fct_order_lines.line_amount
+      - c3_mart.fct_returns.refund_amount
+      - c4_mart.fct_order_lines.line_amount
+      - c4_mart.fct_returns.refund_amount
 
   avg-items-per-order:
     display_name: 平均点数
@@ -101,6 +134,8 @@ terms:
       1注文あたりの商品の点数。数量の合計 ÷ 注文数。どちらも有効な注文で数える。
     columns:
       - c1_star.fct_orders.item_quantity
+      - c3_mart.fct_orders.item_quantity
+      - c4_mart.fct_orders.item_quantity
 
   avg-order-value:
     display_name: 平均注文額
@@ -109,6 +144,9 @@ terms:
       1注文あたりの売上。売上 ÷ 注文数（有効な注文）。税・送料を含む請求額の平均ではない。
     columns:
       - c1_star.fct_orders.merchandise_amount
+      - c3_mart.fct_orders.merchandise_amount
+      - c4_mart.fct_orders.merchandise_amount
+      - c2_graph.c2_sat_order_history.merchandise_amount
 
   sales-quantity:
     display_name: 販売数量
@@ -117,6 +155,9 @@ terms:
       有効な注文の、注文明細の数量の合計。返品は差し引かない。
     columns:
       - c1_star.fct_order_lines.quantity
+      - c3_mart.fct_order_lines.quantity
+      - c4_mart.fct_order_lines.quantity
+      - c2_graph.c2_sat_order_line_history.quantity
 
   # ---- 商品とカテゴリ ----
   current-category:
@@ -127,6 +168,9 @@ terms:
       過去の注文も、今のカテゴリで集計する。カテゴリ別の集計で、どの時点のカテゴリかの指定がなければ現在のカテゴリを使う。
     columns:
       - c1_star.dim_product.category
+      - c3_mart.dim_product.category
+      - c4_mart.dim_product.category
+      - c2_graph.c2_sat_product_state_history.category
 
   category-at-order:
     display_name: 購入時点のカテゴリ
@@ -135,8 +179,14 @@ terms:
       注文した時点で有効だった、商品のカテゴリ。商品の版（有効期間つき）のうち、注文時刻を含む版のカテゴリを使う。
       版の内容があとから訂正された場合は、訂正後の値を使う。
     columns:
-      - c1_star.dim_product_scd2.category
+      - c1_star.dim_product_version.category
       - c1_star.fct_order_lines.product_version_key
+      - c3_mart.dim_product_version.category
+      - c3_mart.fct_order_lines.product_version_key
+      - c4_mart.dim_product_version.category
+      - c4_mart.fct_order_lines.product_version_key
+      - c2_graph.c2_sat_product_history.category
+      - c2_graph.c2_sat_product_history.effective_from
 
   price-change:
     display_name: 定価の改定
@@ -145,8 +195,14 @@ terms:
       商品マスタ（PIM）で、商品の定価が前の版から変わること。改定の時点は、新しい版が効き始める時刻。
       誤って登録された価格をあとから直した訂正は、改定ではない（訂正後の正しい版どうしを比べる）。
     columns:
-      - c1_star.dim_product_scd2.list_price
-      - c1_star.dim_product_scd2.valid_from
+      - c1_star.dim_product_version.list_price
+      - c1_star.dim_product_version.valid_from
+      - c3_mart.dim_product_version.list_price
+      - c3_mart.dim_product_version.valid_from
+      - c4_mart.dim_product_version.list_price
+      - c4_mart.dim_product_version.valid_from
+      - c2_graph.c2_sat_product_history.list_price
+      - c2_graph.c2_sat_product_history.effective_from
 
   # ---- 顧客と行動 ----
   device:
@@ -159,6 +215,12 @@ terms:
       - c1_star.fct_orders.user_pseudo_id
       - c1_star.fct_order_lines.user_pseudo_id
       - c1_star.fct_sessions.user_pseudo_id
+      - c3_mart.fct_orders.user_pseudo_id
+      - c3_mart.fct_order_lines.user_pseudo_id
+      - c3_mart.fct_sessions.user_pseudo_id
+      - c4_mart.fct_orders.user_pseudo_id
+      - c4_mart.fct_order_lines.user_pseudo_id
+      - c4_mart.fct_sessions.user_pseudo_id
 
   session:
     display_name: セッション
@@ -168,6 +230,9 @@ terms:
       開始時刻は、セッションの最初のイベントの時刻。
     columns:
       - c1_star.fct_sessions.session_key
+      - c3_mart.fct_sessions.session_key
+      - c4_mart.fct_sessions.session_key
+      - c2_graph.c2_session_attributes.hk_session_h
 
   viewer:
     display_name: 閲覧者
@@ -177,6 +242,9 @@ terms:
       人物ではなく端末（user_pseudo_id）で数え、同じ端末は1回だけ数える。
     columns:
       - c1_star.fct_sessions.view_item_count
+      - c3_mart.fct_sessions.view_item_count
+      - c4_mart.fct_sessions.view_item_count
+      - c2_graph.c2_session_attributes.view_item_count
 
   purchaser:
     display_name: 購入者
@@ -186,6 +254,8 @@ terms:
       購入は OMS の注文で判定し、GA4 の purchase イベントでは判定しない。
     columns:
       - c1_star.fct_orders.user_pseudo_id
+      - c3_mart.fct_orders.user_pseudo_id
+      - c4_mart.fct_orders.user_pseudo_id
 
   cvr:
     display_name: CVR（閲覧→購入の転換率）
@@ -195,6 +265,9 @@ terms:
       カテゴリ別の CVR は、カテゴリごとに閲覧者と購入者を数えて割る。
     columns:
       - c1_star.fct_sessions.view_item_count
+      - c3_mart.fct_sessions.view_item_count
+      - c4_mart.fct_sessions.view_item_count
+      - c2_graph.c2_session_attributes.view_item_count
 
   person:
     display_name: 名寄せ後の会員（人物）

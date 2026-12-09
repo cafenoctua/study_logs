@@ -142,6 +142,7 @@ dbt の成果物を Knowledge Catalog（Dataplex）に取り込む。取り込�
 
 ```bash
 # 1. dbt の成果物を作る（Fusion。; でつなぐのは、テストが落ちても catalog を書くため）
+#    catalog は sa-dbt の bigquery.metadataViewer（プロジェクト単位）で INFORMATION_SCHEMA.TABLE_STORAGE を読む。target/catalog.json の nodes が空なら権限を疑う
 cd ../dbt
 dbt source freshness; dbt build; dbt parse --write-catalog
 
