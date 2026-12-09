@@ -106,6 +106,9 @@ C1 のスター（`dbt/models/marts/c1_star/`）の semantic model から生成�
   - 例: `fct_returns → fct_order_lines` のエッジを張ると根は `fct_returns` だけになり、`start_node` なしの GRAPH_EXPAND は返品のある明細（金額で全体の約 3%）だけを集計する。C1 ではこのエッジを張らず、根を2つ（`fct_order_lines`・`fct_returns`）にして `start_node` を必須にした
 - 根が2つのグラフで `start_node` を省くとエラーになる（`The graph has multiple root node tables (2), but no start_node was provided`）
 - 2つの根から同じノード（`fct_orders`・`dim_product`）に届くのは問題ない。1つの根から2通りで届くときも失敗はせず、列名が `<エッジ名>_<ノード>_<プロパティ>` に分かれる
+- プロパティ名はグラフ全体で見られる。別のノードでも、MEASURE と通常のプロパティに同じ名前を付けると `CREATE PROPERTY GRAPH` が失敗する（`Property 'order_line_count' is defined as MEASURE, but there are other declarations with the same name`）。
+  このスクリプトはまだ検出しない。通常のプロパティどうし（`category` など）は同じ名前でよい
+- エッジのないノード（`fct_category_device_activity`）も根になり、`start_node` で指定して `GRAPH_EXPAND` できる。根でないノード（`dim_product_version`）も `start_node` にできる
 
 ## 未確認
 

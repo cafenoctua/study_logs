@@ -23,12 +23,51 @@ NODE TABLES (
       updated_at OPTIONS(description="PIM で最後に更新された時刻"),
       MEASURE(COUNT(DISTINCT product_id)) AS product_count OPTIONS(description="商品の数（product_id の重複なしの数）")
     ),
+  {{ ref('dim_product_version') }} AS dim_product_version
+    KEY (product_version_key)
+    LABEL dim_product_version PROPERTIES (
+      product_version_key OPTIONS(description="版のキー（product_id|valid_from の日付）"),
+      product_id OPTIONS(description="商品 ID（dim_product）"),
+      category OPTIONS(description="その版のカテゴリ"),
+      list_price OPTIONS(description="その版の定価（USD）"),
+      previous_list_price OPTIONS(description="同じ商品の1つ前の版（valid_from の順）の定価（USD）。最初の版は NULL"),
+      valid_from OPTIONS(description="版が効き始める時刻（America/Los_Angeles の0時）"),
+      valid_to OPTIONS(description="版が効かなくなる時刻（次の版の valid_from）。最新の版は NULL")
+    ),
+  {{ ref('fct_category_device_activity') }} AS fct_category_device_activity
+    KEY (category_device_key)
+    LABEL fct_category_device_activity PROPERTIES (
+      category_device_key OPTIONS(description="キー（category|user_pseudo_id）"),
+      category OPTIONS(description="カテゴリ（dim_product の category。現在の値）"),
+      user_pseudo_id OPTIONS(description="端末の ID（GA4 の user_pseudo_id。OMS の注文では ga_client_id）"),
+      first_viewed_date OPTIONS(description="そのカテゴリの商品を最初に閲覧した日付（fct_item_views の view_date。America/Los_Angeles）。閲覧がなければ NULL"),
+      view_item_count,
+      ga4_purchase_item_count,
+      oms_order_line_count,
+      oms_order_line_count_not_cancelled,
+      MEASURE(COUNT(case when view_item_count > 0 then category_device_key end)) AS viewed_device_count OPTIONS(description="view_item_count > 0 の行の数"),
+      MEASURE(COUNT(case when view_item_count > 0 and ga4_purchase_item_count > 0 then category_device_key end)) AS viewed_ga4_purchased_device_count OPTIONS(description="view_item_count > 0 かつ ga4_purchase_item_count > 0 の行の数"),
+      MEASURE(COUNT(case when view_item_count > 0 and oms_order_line_count > 0 then category_device_key end)) AS viewed_ordered_device_count OPTIONS(description="view_item_count > 0 かつ oms_order_line_count > 0 の行の数"),
+      MEASURE(COUNT(case when view_item_count > 0 and oms_order_line_count_not_cancelled > 0 then category_device_key end)) AS viewed_ordered_device_count_not_cancelled OPTIONS(description="view_item_count > 0 かつ oms_order_line_count_not_cancelled > 0 の行の数")
+    ),
+  {{ ref('fct_item_views') }} AS fct_item_views
+    KEY (event_item_key)
+    LABEL fct_item_views PROPERTIES (
+      event_item_key OPTIONS(description="キー（event_key-item_index）"),
+      session_key OPTIONS(description="閲覧した GA4 のセッション（fct_sessions）。GA4 に ga_session_id がないイベントは NULL"),
+      product_id OPTIONS(description="閲覧した商品の ID（GA4 の item_id。dim_product の product_id と同じ値）。無効値は NULL"),
+      user_pseudo_id OPTIONS(description="閲覧した端末の ID（GA4 の user_pseudo_id。OMS の注文の user_pseudo_id と同じ値）"),
+      view_date OPTIONS(description="閲覧した日付（GA4 の event_date。America/Los_Angeles）。dim_date の date_day"),
+      MEASURE(COUNT(event_item_key)) AS item_view_count OPTIONS(description="行の数（event_item_key の数）"),
+      MEASURE(COUNT(DISTINCT user_pseudo_id)) AS item_view_device_count OPTIONS(description="user_pseudo_id の重複なしの数")
+    ),
   {{ ref('fct_order_lines') }} AS fct_order_lines
     KEY (order_line_id)
     LABEL fct_order_lines PROPERTIES (
       order_line_id OPTIONS(description="明細のキー（order_id-line_number）"),
       order_id OPTIONS(description="注文 ID（fct_orders）"),
       product_id OPTIONS(description="商品 ID（dim_product）"),
+      product_version_key OPTIONS(description="注文した時刻に有効だった商品の版（dim_product_version）"),
       order_date OPTIONS(description="注文日（America/Los_Angeles）。dim_date の date_day"),
       is_cancelled OPTIONS(description="注文の order_status = 'cancelled' か（fct_orders.is_cancelled と同じ）"),
       line_amount,
@@ -89,6 +128,16 @@ NODE TABLES (
     )
 )
 EDGE TABLES (
+  {{ ref('fct_item_views') }} AS fct_item_views_to_fct_sessions
+    KEY (event_item_key)
+    SOURCE KEY (event_item_key) REFERENCES fct_item_views (event_item_key)
+    DESTINATION KEY (session_key) REFERENCES fct_sessions (session_key)
+    LABEL fct_item_views_to_fct_sessions NO PROPERTIES,
+  {{ ref('fct_item_views') }} AS fct_item_views_to_dim_product
+    KEY (event_item_key)
+    SOURCE KEY (event_item_key) REFERENCES fct_item_views (event_item_key)
+    DESTINATION KEY (product_id) REFERENCES dim_product (product_id)
+    LABEL fct_item_views_to_dim_product NO PROPERTIES,
   {{ ref('fct_order_lines') }} AS fct_order_lines_to_fct_orders
     KEY (order_line_id)
     SOURCE KEY (order_line_id) REFERENCES fct_order_lines (order_line_id)
@@ -99,6 +148,11 @@ EDGE TABLES (
     SOURCE KEY (order_line_id) REFERENCES fct_order_lines (order_line_id)
     DESTINATION KEY (product_id) REFERENCES dim_product (product_id)
     LABEL fct_order_lines_to_dim_product NO PROPERTIES,
+  {{ ref('fct_order_lines') }} AS fct_order_lines_to_dim_product_version
+    KEY (order_line_id)
+    SOURCE KEY (order_line_id) REFERENCES fct_order_lines (order_line_id)
+    DESTINATION KEY (product_version_key) REFERENCES dim_product_version (product_version_key)
+    LABEL fct_order_lines_to_dim_product_version NO PROPERTIES,
   {{ ref('fct_orders') }} AS fct_orders_to_fct_sessions
     KEY (order_id)
     SOURCE KEY (order_id) REFERENCES fct_orders (order_id)

@@ -137,6 +137,78 @@ models:
         agg: count_distinct
         expr: product_id
 
+  - name: dim_product_version
+    description: |
+      商品の版のディメンション。grain: 1行 = 1商品の1版（product_version_key）。
+      dim_product_scd2 のうち、最後に届いた内容の行（dbt_valid_to IS NULL）。版の有効期間（valid_from〜valid_to）は同じ商品の中で重ならない。
+      fct_order_lines.product_version_key がつながる（注文した時刻に有効だった版）
+    config:
+      meta:
+        grain: [product_version_key]
+    semantic_model:
+      enabled: true
+    agg_time_dimension: valid_from
+    constraints:
+      - type: primary_key
+        columns: [product_version_key]
+    columns:
+      - name: product_version_key
+        description: 版のキー（product_id|valid_from の日付）
+        data_type: string
+        entity:
+          type: primary
+          name: product_version
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: product_id
+        description: 商品 ID（dim_product）
+        data_type: string
+        # dim_product へのエッジは張らない。fct_order_lines から dim_product に2通りでたどり着き、列が分かれる
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_id
+      - name: category
+        description: その版のカテゴリ
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: list_price
+        description: その版の定価（USD）
+        data_type: numeric
+        dimension:
+          type: categorical
+      - name: previous_list_price
+        description: 同じ商品の1つ前の版（valid_from の順）の定価（USD）。最初の版は NULL
+        data_type: numeric
+        dimension:
+          type: categorical
+      - name: valid_from
+        description: 版が効き始める時刻（America/Los_Angeles の0時）
+        data_type: timestamp
+        granularity: day
+        dimension:
+          type: time
+        data_tests:
+          - not_null
+      - name: valid_to
+        description: 版が効かなくなる時刻（次の版の valid_from）。最新の版は NULL
+        data_type: timestamp
+        granularity: day
+        dimension:
+          type: time
+      - name: recorded_at
+        description: その版の内容が PIM に届いた時刻
+        data_type: timestamp
+
   - name: fct_orders
     description: |
       注文のファクト。grain: 1行 = 1注文（order_id）。ソースは OMS の注文ヘッダ。
@@ -262,7 +334,7 @@ models:
   - name: fct_order_lines
     description: |
       注文明細のファクト。grain: 1行 = 1注文の1明細（order_line_id = order_id-line_number）。
-      product_id は dim_product（商品の現在の状態）、product_version_key は dim_product_scd2（注文した時点に有効だった版）につながる
+      product_id は dim_product（商品の現在の状態）、product_version_key は dim_product_version（注文した時刻に有効だった版）につながる
     config:
       meta:
         grain: [order_line_id]
@@ -311,10 +383,17 @@ models:
                 to: ref('dim_product')
                 field: product_id
       - name: product_version_key
-        description: 注文した時点の商品の版（dim_product_scd2 の dbt_valid_to IS NULL の行）
+        description: 注文した時刻に有効だった商品の版（dim_product_version）
         data_type: string
+        entity:
+          type: foreign
+          name: product_version
         data_tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_product_version')
+                field: product_version_key
       - name: user_pseudo_id
         description: 注文した端末の ID
         data_type: string
@@ -576,6 +655,171 @@ models:
         agg: sum
         expr: page_view_count
 
+  - name: fct_item_views
+    description: |
+      商品閲覧のファクト。grain: 1行 = GA4 の1つの view_item イベントの1商品（event_item_key）。
+      ソースは GA4 の view_item イベントの items。端末単位（会員への紐づけはしていない）
+    config:
+      meta:
+        grain: [event_item_key]
+    semantic_model:
+      enabled: true
+    agg_time_dimension: view_date
+    constraints:
+      - type: primary_key
+        columns: [event_item_key]
+    columns:
+      - name: event_item_key
+        description: キー（event_key-item_index）
+        data_type: string
+        entity:
+          type: primary
+          name: item_view
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: event_key
+        description: GA4 のイベントのキー
+        data_type: string
+      - name: user_pseudo_id
+        description: 閲覧した端末の ID（GA4 の user_pseudo_id。OMS の注文の user_pseudo_id と同じ値）
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: session_key
+        description: 閲覧した GA4 のセッション（fct_sessions）。GA4 に ga_session_id がないイベントは NULL
+        data_type: string
+        entity:
+          type: foreign
+          name: session
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('fct_sessions')
+                field: session_key
+      - name: product_id
+        description: 閲覧した商品の ID（GA4 の item_id。dim_product の product_id と同じ値）。無効値は NULL
+        data_type: string
+        entity:
+          type: foreign
+          name: product
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_product')
+                field: product_id
+      - name: viewed_at
+        description: 閲覧した時刻（UTC）
+        data_type: timestamp
+      - name: view_date
+        description: 閲覧した日付（GA4 の event_date。America/Los_Angeles）。dim_date の date_day
+        data_type: date
+        # dim_date へのエッジは張らない（fct_sessions の日付と同じく、時間の dimension として持つ）
+        granularity: day
+        dimension:
+          type: time
+        data_tests:
+          - not_null
+    metrics:
+      - name: item_view_count
+        description: 行の数（event_item_key の数）
+        type: simple
+        agg: count
+        expr: event_item_key
+      - name: item_view_device_count
+        description: user_pseudo_id の重複なしの数
+        type: simple
+        agg: count_distinct
+        expr: user_pseudo_id
+
+  - name: fct_category_device_activity
+    description: |
+      カテゴリ × 端末の集計ファクト。grain: 1行 = 1カテゴリ × 1端末（category_device_key = category|user_pseudo_id）。
+      カテゴリは dim_product の category（現在の値）。データの全期間で、GA4 の view_item・purchase の商品の数と、OMS の注文明細の数を持つ。
+      どれか1つでも1以上の組だけがある
+    config:
+      meta:
+        grain: [category, user_pseudo_id]
+    semantic_model:
+      enabled: true
+    agg_time_dimension: first_viewed_date
+    constraints:
+      - type: primary_key
+        columns: [category_device_key]
+    columns:
+      - name: category_device_key
+        description: キー（category|user_pseudo_id）
+        data_type: string
+        entity:
+          type: primary
+          name: category_device
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: category
+        description: カテゴリ（dim_product の category。現在の値）
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: user_pseudo_id
+        description: 端末の ID（GA4 の user_pseudo_id。OMS の注文では ga_client_id）
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+      - name: view_item_count
+        description: そのカテゴリの商品の view_item の数（fct_item_views の行数）
+        data_type: int64
+      - name: first_viewed_at
+        description: そのカテゴリの商品を最初に閲覧した時刻（UTC）。閲覧がなければ NULL
+        data_type: timestamp
+      - name: first_viewed_date
+        description: そのカテゴリの商品を最初に閲覧した日付（fct_item_views の view_date。America/Los_Angeles）。閲覧がなければ NULL
+        data_type: date
+        granularity: day
+        dimension:
+          type: time
+      - name: ga4_purchase_item_count
+        description: そのカテゴリの商品の、GA4 の purchase イベントの商品の数（stg_ga4_event_items の行数）
+        data_type: int64
+      - name: oms_order_line_count
+        description: そのカテゴリの商品の、OMS の注文明細の数（fct_order_lines の行数）
+        data_type: int64
+      - name: oms_order_line_count_not_cancelled
+        description: oms_order_line_count のうち、is_cancelled = false の明細の数
+        data_type: int64
+      - name: first_ordered_at
+        description: そのカテゴリの商品を最初に注文した時刻（UTC）。注文がなければ NULL
+        data_type: timestamp
+    metrics:
+      - name: viewed_device_count
+        description: view_item_count > 0 の行の数
+        type: simple
+        agg: count
+        expr: case when view_item_count > 0 then category_device_key end
+      - name: viewed_ordered_device_count
+        description: view_item_count > 0 かつ oms_order_line_count > 0 の行の数
+        type: simple
+        agg: count
+        expr: case when view_item_count > 0 and oms_order_line_count > 0 then category_device_key end
+      - name: viewed_ordered_device_count_not_cancelled
+        description: view_item_count > 0 かつ oms_order_line_count_not_cancelled > 0 の行の数
+        type: simple
+        agg: count
+        expr: case when view_item_count > 0 and oms_order_line_count_not_cancelled > 0 then category_device_key end
+      - name: viewed_ga4_purchased_device_count
+        description: view_item_count > 0 かつ ga4_purchase_item_count > 0 の行の数
+        type: simple
+        agg: count
+        expr: case when view_item_count > 0 and ga4_purchase_item_count > 0 then category_device_key end
+
   - name: dim_member
     description: "TODO（フェーズ B、M10）: 会員のディメンション。今は無効"
 
@@ -591,3 +835,8 @@ metrics:
     type: ratio
     numerator: line_amount_not_cancelled
     denominator: order_count_not_cancelled
+  - name: viewed_ordered_device_rate_not_cancelled
+    description: viewed_ordered_device_count_not_cancelled / viewed_device_count
+    type: ratio
+    numerator: viewed_ordered_device_count_not_cancelled
+    denominator: viewed_device_count
