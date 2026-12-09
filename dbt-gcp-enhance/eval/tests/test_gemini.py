@@ -117,6 +117,9 @@ def write_harness(tmp_path, **overrides) -> Path:
         "tables": ["c1_star.fct_order_lines", "c1_star.dim_product"],
         "property_graphs": ["c1_star.sales_graph"],
     }
+    # C2〜C4 は本物の harness.yaml の名前に依存しないよう、公開層を空にしておく（空の構成は回さない）
+    for k in ("C2", "C3", "C4"):
+        data["configs"][k] = {"tables": [], "property_graphs": []}
     data["questions"] = ["T1"]
     data["trials"] = 2
     data.update(overrides)
@@ -172,7 +175,7 @@ def test_t1_keeps_point_in_time_category():
     assert "購入した時点" in load_prompts()["T1"].text_user
 
 
-def test_repo_harness_loads_with_empty_layers():
+def test_repo_harness_loads_with_all_public_layers(tmp_path):
     h = load_harness()
     assert set(h.configs) == {"C0", "C1", "C2", "C3", "C4"}
     assert h.stages == ("kc_off", "kc_on")
@@ -181,8 +184,15 @@ def test_repo_harness_loads_with_empty_layers():
     assert (kc.dbt_entry_group.location, kc.dbt_entry_group.id) == ("us", "dbt-metadata-ingestion")
     assert kc.glossary.id == "dbt-gcp-business"
     assert not [w for w in BUSINESS_RULE_WORDS if w in h.system_instruction]
+    # 本物の harness.yaml は5構成すべての公開層が埋まっている。C0 には Graph がない
+    for name in ("C0", "C1", "C2", "C3", "C4"):
+        assert h.configs[name].tables, name
+    assert not h.configs["C0"].property_graphs
+    assert all(h.configs[n].property_graphs for n in ("C1", "C2", "C3", "C4"))
+    # 公開層が空の構成からはエージェントを作れない
+    empty = load_harness(write_harness(tmp_path, configs={**yaml.safe_load(DEFAULT_HARNESS_PATH.read_text(encoding="utf-8"))["configs"], "C0": {"tables": [], "property_graphs": []}}))
     with pytest.raises(ValueError, match="公開層"):
-        build_agent(h, "C0", "test-proj")
+        build_agent(empty, "C0", "test-proj")
 
 
 def test_unknown_stage_is_rejected(tmp_path):

@@ -141,7 +141,7 @@ uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> --stage kc_off --config C1
 ```
 
 - 設定は `harness.yaml`（ロケーション・エージェントの ID・モデル・課金の上限・試行の数・回す問い・構成ごとの公開層・段階・Knowledge Catalog のリソース）、問いの文は `specs/prompts_ja.yaml`
-- 公開層: C0 は Mart だけ、C1・C3・C4 は Mart と Graph、C2 は Graph と履歴 view。テーブル名は dbt のモデルができたら埋める（今は空で、空の構成は回さない）
+- 公開層: C0 は Mart だけ、C1・C3・C4 は Mart と Graph、C2 は Graph 3つと履歴 view。Mart は C0・C1・C3・C4 で同じ9テーブル（データセットだけが違う）。会員のテーブルはフェーズ B で足す
 - 生の応答（段階・Knowledge Catalog の状態・エージェント・リクエスト・応答のメッセージ・エラー）は `out/<run_id>/<構成>/<問い>/<段階>_<試行>.json` に保存する（git に入れない）。`eval.attempts.source_path` から辿れる
 - 応答に `generated_sql` が複数あるときは最後のものを採点する。SQL がない応答は不正解（`SQL がない`）として記録する
 - API の呼び出しが失敗した試行は記録しない（次の実行でやり直される）

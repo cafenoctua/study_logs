@@ -113,7 +113,10 @@ def test_cli_score_sql_file_writes_row(tmp_path, capsys):
     assert code == 0
     rows = wh.inserted[ATTEMPTS_TABLE]
     assert len(rows) == 1 and rows[0]["correct"] is True and rows[0]["source_path"] == str(f)
-    assert capsys.readouterr().out.startswith("OK C0/K1/human/n/a/1")
+    # 本物の harness.yaml の C0 の公開層に fct_sales はないので、正しいが「混入」として出る
+    out = capsys.readouterr().out
+    assert out.startswith("MIX C0/K1/human/n/a/1") and "fct_sales" in out
+    assert rows[0]["contaminated"] is True
 
 
 def test_cli_no_write_and_json(capsys):
