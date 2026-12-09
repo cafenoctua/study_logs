@@ -1,11 +1,32 @@
 # C0/C1 で共有するスター（公開層）。model contract を enforced にし、主キーの制約（NOT ENFORCED）を付ける
 # grain は description の先頭と meta.grain に書く
+#
+# semantic model（MetricFlow。Fusion の新しい書式）もここに書く（M4）
+# - 指標の定義の正本。C1 の Graph（graph/c1_graph.sql）は scripts/gen_graph でここから生成する
+# - entity の foreign → Graph の多対一のエッジ。根（GRAPH_EXPAND の start_node）から同じノードに2通りでたどり着くと、
+#   そのノードの列がエッジごとに分かれる（<エッジ名>_dim_date_... のような名前になる）ので、そうなる entity は張らない
+#   （例: fct_order_lines → dim_date。fct_orders 経由でたどれる）。根の決め方は README の「C1 の Graph」
+# - Measures は WHERE を書けないので、filter 付きの指標は Graph に生成されない。指標は列の式（expr）で書く
+# - description には「何か」だけを書く（README「description の書き方」）。どの指標が売上かは用語集に置く
 models:
   - name: dim_date
     description: "日付のディメンション。grain: 1行 = 1日（date_day）。2020-01-01〜2021-12-31"
     config:
       meta:
         grain: [date_day]
+    semantic_model:
+      enabled: true
+    # MetricFlow の time spine を兼ねる
+    time_spine:
+      standard_granularity_column: date_day
+    agg_time_dimension: calendar_date
+    derived_semantics:
+      dimensions:
+        - name: calendar_date
+          type: time
+          granularity: day
+          expr: date_day
+          description: 日付
     constraints:
       - type: primary_key
         columns: [date_day]
@@ -13,6 +34,10 @@ models:
       - name: date_day
         description: 日付
         data_type: date
+        granularity: day
+        entity:
+          type: primary
+          name: date_day
         constraints:
           - type: not_null
         data_tests:
@@ -20,27 +45,45 @@ models:
       - name: year
         description: 年
         data_type: int64
+        dimension:
+          type: categorical
+          # year / quarter / month は MetricFlow の予約語（時間の粒度）なので dimension 名を変える
+          name: calendar_year
       - name: quarter
         description: 四半期（1〜4）
         data_type: int64
+        dimension:
+          type: categorical
+          name: calendar_quarter
       - name: month
         description: 月（1〜12）
         data_type: int64
+        dimension:
+          type: categorical
+          name: calendar_month
       - name: year_month
         description: 年月（YYYY-MM）
         data_type: string
+        dimension:
+          type: categorical
       - name: week_start_date
         description: その週の月曜日
         data_type: date
       - name: day_of_week
         description: 曜日（1 = 日曜 〜 7 = 土曜）
         data_type: int64
+        dimension:
+          type: categorical
       - name: day_of_week_name
         description: 曜日の略称（Sun〜Sat）
         data_type: string
+        dimension:
+          type: categorical
       - name: is_weekend
         description: 土日か
         data_type: bool
+        dimension:
+          type: categorical
 
   - name: dim_product
     description: |
@@ -49,6 +92,9 @@ models:
     config:
       meta:
         grain: [product_id]
+    semantic_model:
+      enabled: true
+    agg_time_dimension: updated_at
     constraints:
       - type: primary_key
         columns: [product_id]
@@ -56,6 +102,9 @@ models:
       - name: product_id
         description: 商品 ID。GA4 の item_id と同じ値
         data_type: string
+        entity:
+          type: primary
+          name: product
         constraints:
           - type: not_null
         data_tests:
@@ -63,9 +112,13 @@ models:
       - name: product_name
         description: 商品名
         data_type: string
+        dimension:
+          type: categorical
       - name: category
         description: 現在のカテゴリ
         data_type: string
+        dimension:
+          type: categorical
         data_tests:
           - not_null
       - name: list_price
@@ -74,6 +127,15 @@ models:
       - name: updated_at
         description: PIM で最後に更新された時刻
         data_type: timestamp
+        granularity: day
+        dimension:
+          type: time
+    metrics:
+      - name: product_count
+        description: 商品の数（product_id の重複なしの数）
+        type: simple
+        agg: count_distinct
+        expr: product_id
 
   - name: fct_orders
     description: |
@@ -82,6 +144,16 @@ models:
     config:
       meta:
         grain: [order_id]
+    semantic_model:
+      enabled: true
+    agg_time_dimension: order_date
+    derived_semantics:
+      entities:
+        # order_date の列は時間の dimension にしているので、dim_date へのキーは式で足す
+        - name: date_day
+          type: foreign
+          expr: order_date
+          description: 注文日（America/Los_Angeles）。dim_date の date_day
     constraints:
       - type: primary_key
         columns: [order_id]
@@ -89,6 +161,10 @@ models:
       - name: order_id
         description: 注文 ID。GA4 の transaction_id と同じ値（計測漏れの注文は GA4 にない ID）
         data_type: string
+        entity:
+          type: primary
+          # order は BigQuery の予約語で、MetricFlow が生成する SQL（AS order）が通らないので sales_order にする
+          name: sales_order
         constraints:
           - type: not_null
         data_tests:
@@ -96,11 +172,16 @@ models:
       - name: user_pseudo_id
         description: 注文した端末の ID（GA4 の user_pseudo_id）
         data_type: string
+        dimension:
+          type: categorical
         data_tests:
           - not_null
       - name: session_key
         description: 購入した GA4 のセッション（fct_sessions）。計測漏れの注文は NULL
         data_type: string
+        entity:
+          type: foreign
+          name: session
         data_tests:
           - relationships:
               arguments:
@@ -112,6 +193,9 @@ models:
       - name: order_date
         description: 注文日（America/Los_Angeles）。dim_date の date_day
         data_type: date
+        granularity: day
+        dimension:
+          type: time
         data_tests:
           - not_null
           - relationships:
@@ -121,14 +205,20 @@ models:
       - name: order_status
         description: 状態（completed / cancelled）
         data_type: string
+        dimension:
+          type: categorical
       - name: is_cancelled
         description: order_status = 'cancelled' か
         data_type: bool
+        dimension:
+          type: categorical
         data_tests:
           - not_null
       - name: is_measured_in_ga4
         description: GA4 に同じ transaction_id の purchase があるか
         data_type: bool
+        dimension:
+          type: categorical
       - name: line_count
         description: 明細の数
         data_type: int64
@@ -147,6 +237,27 @@ models:
       - name: total_amount
         description: 請求額（merchandise_amount + shipping_fee + tax_amount）
         data_type: numeric
+    metrics:
+      - name: order_count
+        description: 注文の数（order_id の数）
+        type: simple
+        agg: count
+        expr: order_id
+      - name: order_count_not_cancelled
+        description: is_cancelled = false の注文の数
+        type: simple
+        agg: count
+        expr: case when not is_cancelled then order_id end
+      - name: merchandise_amount_total
+        description: merchandise_amount の合計（USD）
+        type: simple
+        agg: sum
+        expr: merchandise_amount
+      - name: total_amount_total
+        description: total_amount の合計（USD）
+        type: simple
+        agg: sum
+        expr: total_amount
 
   - name: fct_order_lines
     description: |
@@ -155,6 +266,9 @@ models:
     config:
       meta:
         grain: [order_line_id]
+    semantic_model:
+      enabled: true
+    agg_time_dimension: order_date
     constraints:
       - type: primary_key
         columns: [order_line_id]
@@ -162,6 +276,9 @@ models:
       - name: order_line_id
         description: 明細のキー（order_id-line_number）
         data_type: string
+        entity:
+          type: primary
+          name: order_line
         constraints:
           - type: not_null
         data_tests:
@@ -169,6 +286,9 @@ models:
       - name: order_id
         description: 注文 ID（fct_orders）
         data_type: string
+        entity:
+          type: foreign
+          name: sales_order
         data_tests:
           - not_null
           - relationships:
@@ -181,6 +301,9 @@ models:
       - name: product_id
         description: 商品 ID（dim_product）
         data_type: string
+        entity:
+          type: foreign
+          name: product
         data_tests:
           - not_null
           - relationships:
@@ -201,6 +324,10 @@ models:
       - name: order_date
         description: 注文日（America/Los_Angeles）。dim_date の date_day
         data_type: date
+        # dim_date へのエッジは張らない（fct_orders 経由でたどれる）
+        granularity: day
+        dimension:
+          type: time
         data_tests:
           - not_null
           - relationships:
@@ -210,6 +337,8 @@ models:
       - name: is_cancelled
         description: 注文の order_status = 'cancelled' か（fct_orders.is_cancelled と同じ）
         data_type: bool
+        dimension:
+          type: categorical
       - name: quantity
         description: 数量
         data_type: int64
@@ -219,6 +348,32 @@ models:
       - name: line_amount
         description: 明細金額（unit_price × quantity）
         data_type: numeric
+    metrics:
+      - name: order_line_count
+        description: 明細の数（order_line_id の数）
+        type: simple
+        agg: count
+        expr: order_line_id
+      - name: quantity_total
+        description: quantity の合計
+        type: simple
+        agg: sum
+        expr: quantity
+      - name: quantity_not_cancelled
+        description: is_cancelled = false の明細の quantity の合計
+        type: simple
+        agg: sum
+        expr: case when not is_cancelled then quantity else 0 end
+      - name: line_amount_total
+        description: line_amount の合計（USD）
+        type: simple
+        agg: sum
+        expr: line_amount
+      - name: line_amount_not_cancelled
+        description: is_cancelled = false の明細の line_amount の合計（USD）
+        type: simple
+        agg: sum
+        expr: case when not is_cancelled then line_amount else 0 end
 
   - name: fct_returns
     description: |
@@ -226,6 +381,9 @@ models:
     config:
       meta:
         grain: [return_id]
+    semantic_model:
+      enabled: true
+    agg_time_dimension: return_date
     constraints:
       - type: primary_key
         columns: [return_id]
@@ -233,6 +391,9 @@ models:
       - name: return_id
         description: 返品 ID
         data_type: string
+        entity:
+          type: primary
+          name: return
         constraints:
           - type: not_null
         data_tests:
@@ -240,6 +401,10 @@ models:
       - name: order_line_id
         description: 返品した明細（fct_order_lines）
         data_type: string
+        # fct_order_lines へのエッジは張らない。張ると fct_returns が唯一の根になり、
+        # start_node なしの GRAPH_EXPAND が「返品のある明細」だけを返す（README の C1 の Graph）
+        dimension:
+          type: categorical
         data_tests:
           - not_null
           - relationships:
@@ -249,18 +414,30 @@ models:
       - name: order_id
         description: 注文 ID（fct_orders）
         data_type: string
+        entity:
+          type: foreign
+          name: sales_order
       - name: product_id
         description: 商品 ID（dim_product）
         data_type: string
+        entity:
+          type: foreign
+          name: product
       - name: user_pseudo_id
         description: 注文した端末の ID
         data_type: string
+        dimension:
+          type: categorical
       - name: returned_at
         description: 返品した時刻（UTC）
         data_type: timestamp
       - name: return_date
         description: 返品日（America/Los_Angeles）。dim_date の date_day
         data_type: date
+        # dim_date へのエッジは張らない（fct_orders 経由の注文日と2通りになる）
+        granularity: day
+        dimension:
+          type: time
         data_tests:
           - relationships:
               arguments:
@@ -272,6 +449,22 @@ models:
       - name: refund_amount
         description: 返金額（unit_price × return_quantity）
         data_type: numeric
+    metrics:
+      - name: return_count
+        description: 返品の数（return_id の数）
+        type: simple
+        agg: count
+        expr: return_id
+      - name: return_quantity_total
+        description: return_quantity の合計
+        type: simple
+        agg: sum
+        expr: return_quantity
+      - name: refund_amount_total
+        description: refund_amount の合計（USD）
+        type: simple
+        agg: sum
+        expr: refund_amount
 
   - name: fct_sessions
     description: |
@@ -280,6 +473,9 @@ models:
     config:
       meta:
         grain: [session_key]
+    semantic_model:
+      enabled: true
+    agg_time_dimension: session_date
     constraints:
       - type: primary_key
         columns: [session_key]
@@ -287,6 +483,9 @@ models:
       - name: session_key
         description: セッションのキー
         data_type: string
+        entity:
+          type: primary
+          name: session
         constraints:
           - type: not_null
         data_tests:
@@ -294,6 +493,8 @@ models:
       - name: user_pseudo_id
         description: 端末の ID
         data_type: string
+        dimension:
+          type: categorical
         data_tests:
           - not_null
       - name: ga_session_number
@@ -302,6 +503,10 @@ models:
       - name: session_date
         description: セッションの日付（America/Los_Angeles）。dim_date の date_day
         data_type: date
+        # dim_date へのエッジは張らない（fct_orders → fct_sessions とつながるので、注文日と2通りになる）
+        granularity: day
+        dimension:
+          type: time
         data_tests:
           - not_null
           - relationships:
@@ -332,18 +537,57 @@ models:
       - name: has_purchase
         description: purchase があったか
         data_type: bool
+        dimension:
+          type: categorical
       - name: device_category
         description: 端末の種類
         data_type: string
+        dimension:
+          type: categorical
       - name: country
         description: 国
         data_type: string
+        dimension:
+          type: categorical
       - name: traffic_source
         description: 流入元
         data_type: string
+        dimension:
+          type: categorical
       - name: traffic_medium
         description: 流入メディア
         data_type: string
+        dimension:
+          type: categorical
+    metrics:
+      - name: session_count
+        description: セッションの数（session_key の数）
+        type: simple
+        agg: count
+        expr: session_key
+      - name: purchase_session_count
+        description: has_purchase = true のセッションの数
+        type: simple
+        agg: sum_boolean
+        expr: has_purchase
+      - name: page_view_total
+        description: page_view_count の合計
+        type: simple
+        agg: sum
+        expr: page_view_count
 
   - name: dim_member
     description: "TODO（フェーズ B、M10）: 会員のディメンション。今は無効"
+
+# 複数の semantic model にまたがる指標（MetricFlow にだけ置く。ratio は Graph の MEASURE に生成されない）
+metrics:
+  - name: quantity_per_order_not_cancelled
+    description: quantity_not_cancelled / order_count_not_cancelled
+    type: ratio
+    numerator: quantity_not_cancelled
+    denominator: order_count_not_cancelled
+  - name: line_amount_per_order_not_cancelled
+    description: line_amount_not_cancelled / order_count_not_cancelled（USD）
+    type: ratio
+    numerator: line_amount_not_cancelled
+    denominator: order_count_not_cancelled
