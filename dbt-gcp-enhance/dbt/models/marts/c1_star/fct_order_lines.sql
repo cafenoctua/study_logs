@@ -6,11 +6,10 @@ orders as (
     select * from {{ ref('stg_oms_orders') }}
 ),
 
--- 今の正の版（訂正済み）。版の有効期間は重ならない
+-- 商品の版（dim_product_scd2 の dbt_valid_to IS NULL の行）。版の有効期間は重ならない
 product_versions as (
     select product_version_key, product_id, valid_from, valid_to
-    from {{ ref('dim_product_scd2') }}
-    where dbt_valid_to is null
+    from {{ ref('dim_product_version') }}
 )
 
 select
