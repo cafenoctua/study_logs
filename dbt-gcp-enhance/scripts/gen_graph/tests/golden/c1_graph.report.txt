@@ -1,0 +1,57 @@
+# gen-graph: c1_graph（manifest の形: new）
+
+ノード 6 / エッジ 5 / MEASURE 14
+
+## ノード
+- dim_date: ref('dim_date') KEY (date_day) プロパティ 3
+- dim_members: ref('dim_members') KEY (member_id) プロパティ 4
+  - MEASURE(COUNT(DISTINCT member_id)) AS member_count  [metric_aggregation_params]
+- dim_products: ref('dim_products') KEY (product_id) プロパティ 4
+  - MEASURE(COUNT(DISTINCT product_id)) AS product_count  [metric_aggregation_params]
+- fct_order_lines: ref('fct_order_lines') KEY (order_line_id) プロパティ 8
+  - MEASURE(SUM(line_amount)) AS line_amount_total  [metric_aggregation_params]
+  - MEASURE(MAX(unit_price)) AS max_unit_price  [metric_aggregation_params]
+  - MEASURE(MIN(unit_price)) AS min_unit_price  [metric_aggregation_params]
+  - MEASURE(SUM(quantity)) AS quantity_total  [metric_aggregation_params]
+- fct_orders: ref('fct_orders') KEY (order_id) プロパティ 9
+  - MEASURE(AVG(order_amount)) AS average_order_amount  [metric_aggregation_params]
+  - MEASURE(COUNT(DISTINCT member_id)) AS buyer_count  [metric_aggregation_params]
+  - MEASURE(COUNT(order_id)) AS order_count  [metric_aggregation_params]
+  - MEASURE(SUM(order_amount)) AS revenue  [metric_aggregation_params]
+  - MEASURE(SUM(shipping_fee)) AS shipping_fee_total  [metric_aggregation_params]
+- fct_returns: ref('fct_returns') KEY (return_id) プロパティ 6
+  - MEASURE(SUM(CASE WHEN is_full_refund THEN 1 ELSE 0 END)) AS full_refund_count  [metric_aggregation_params]
+  - MEASURE(COUNT(return_id)) AS return_count  [metric_aggregation_params]
+  - MEASURE(SUM(return_amount)) AS returned_amount  [metric_aggregation_params]
+
+## エッジ（多対一）
+- fct_order_lines_to_fct_orders: fct_order_lines.order_id -> fct_orders.order_id  (entity order)
+- fct_order_lines_to_dim_products: fct_order_lines.product_id -> dim_products.product_id  (entity product)
+- fct_orders_to_dim_members: fct_orders.member_id -> dim_members.member_id  (entity member)
+- fct_orders_to_dim_date: fct_orders.order_date -> dim_date.date_day  (entity date)
+- fct_returns_to_fct_order_lines: fct_returns.order_line_id -> fct_order_lines.order_line_id  (entity order_line)
+
+## 根（GRAPH_EXPAND）: fct_returns
+
+## 生成しなかった指標
+- completed_order_count (simple): filter 付きの simple 指標（measure の集計には WHERE が書けない）
+- median_unit_price (simple): median は BigQuery Measures の集計関数にない
+- member_purchase_conversion (conversion): conversion は Measures に生成しない（MetricFlow 側に残す）
+- net_revenue (derived): derived は Measures に生成しない（MetricFlow 側に残す）
+- points_balance (simple): non_additive_dimension 付き（半加法の指標は MEASURE にすると誤って足される）
+- return_rate (ratio): ratio は Measures に生成しない（MetricFlow 側に残す）
+- revenue_mtd (cumulative): cumulative は Measures に生成しない（MetricFlow 側に残す）
+
+## 張らなかったエッジ
+- fct_orders.session: 参照先ノードがない（参照先の semantic model がない）
+
+## メモ
+- dim_products: ref('dim_products') は meta.gen_graph.ref から決めた
+- order_count: SUM(1) を COUNT(order_id) に置き換えた（measure では COUNT(*) / COUNT(1) が使えない）
+- fct_order_lines: line_amount_total が参照する列 'line_amount' をプロパティに追加した
+- fct_order_lines: max_unit_price が参照する列 'unit_price' をプロパティに追加した
+- fct_order_lines: quantity_total が参照する列 'quantity' をプロパティに追加した
+- fct_orders: average_order_amount が参照する列 'order_amount' をプロパティに追加した
+- fct_orders: shipping_fee_total が参照する列 'shipping_fee' をプロパティに追加した
+- fct_returns: full_refund_count が参照する列 'is_full_refund' をプロパティに追加した
+- fct_returns: returned_amount が参照する列 'return_amount' をプロパティに追加した

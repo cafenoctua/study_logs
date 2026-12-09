@@ -13,6 +13,7 @@ GA4 公開データ + 罠入りダミー3ソース（OMS / PIM / CRM）で、5�
 |---|---|---|
 | `terraform/` | 検証用の Google Cloud リソース（プロジェクト・データセット・SA・IAM・予約・予算アラート） | インフラ（notes#107） |
 | `scripts/data/` | GA4 のプロファイリング、ダミーデータと正解テーブルを作る SQL | データ（notes#108） |
+| `scripts/gen_graph/` | MetricFlow の `semantic_manifest.json` から Property Graph（Measures 付き）の dbt モデルを生成する | モデリング（notes#124） |
 | `dbt/` | dbt Fusion のプロジェクト（C0〜C4 の5構成、`property_graph` materialization、Graph の生成） | モデリング（notes#109） |
 | `eval/` | 採点、Gemini（Conversational Analytics API）の試行、集計 | データ活用（notes#110） |
 
