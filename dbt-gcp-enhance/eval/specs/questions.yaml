@@ -1,0 +1,114 @@
+# 問いごとの照合の決めごと（U1 notes#131）
+# 列は scripts/data/50_truth.sql の truth.truth_<問い> に合わせる。
+#
+# - keys:     行を突き合わせるキー列。空なら「1行だけの答え」として比べる
+# - values:   必ず比べる値の列。答えにないと不正解
+# - optional: 答えにあれば比べる列（なくてもよい）
+# - ordered:  true なら行の並び（順位）も比べる。rank_column の値で並べ、なければ答えの行順を使う
+# - tie_column: ordered のとき、この列の値が同じ行どうしは順不同として扱う
+# - tolerance: 数値の許容誤差。|答え - 正解| <= max(abs, rel * |正解|) なら一致
+#              列ごとに columns.<列>.tolerance で上書きできる
+# - aliases:  答えの列名の別名（大文字小文字は区別しない）
+#
+# 共通の約束
+# - 列名は大文字小文字を区別しない。答えにある余分な列は無視する
+# - NULL は NULL とだけ一致する
+# - 文字列は完全一致（前後の空白も区別する）。日付・時刻は ISO 形式の文字列にして比べる
+# - キー列の数値は値として比べる（1 と 1.0 は同じキー）
+
+version: 1
+
+defaults:
+  tolerance:
+    abs: 0.0
+    rel: 0.0
+
+questions:
+  K1:
+    truth_table: truth_k1
+    keys: [order_date, category]
+    values: [sales_amount]
+    optional: []
+    ordered: false
+    columns:
+      sales_amount:
+        tolerance: {abs: 0.01}   # NUMERIC（USD）。セント未満の丸めの差は許す
+
+  K2:
+    truth_table: truth_k2
+    keys: [category]
+    values: [cvr]
+    optional: [viewers, purchasers]
+    ordered: false
+    columns:
+      cvr:
+        tolerance: {abs: 0.0001}  # 正解は小数6桁で丸め。答えが小数4桁でも通す（0〜1 の比率で出す）
+
+  G1:
+    truth_table: truth_g1
+    keys: [member_rank]
+    values: [net_sales]
+    optional: [gross_sales, refund_amount, orders, persons]
+    ordered: false
+    columns:
+      net_sales: {tolerance: {abs: 0.01}}
+      gross_sales: {tolerance: {abs: 0.01}}
+      refund_amount: {tolerance: {abs: 0.01}}
+
+  G2:
+    truth_table: truth_g2
+    keys: []
+    values: [avg_items_per_order, avg_order_value]
+    optional: [orders, items, sales_amount]
+    ordered: false
+    columns:
+      avg_items_per_order: {tolerance: {abs: 0.001}}  # 正解は小数4桁で丸め
+      avg_order_value: {tolerance: {abs: 0.01}}       # 正解は小数2桁で丸め
+      sales_amount: {tolerance: {abs: 0.01}}
+
+  T1:
+    truth_table: truth_t1
+    keys: [category]
+    values: [sales_amount]
+    optional: []
+    ordered: false
+    columns:
+      sales_amount: {tolerance: {abs: 0.01}}
+
+  T2:
+    truth_table: truth_t2
+    keys: [product_id]
+    values: [quantity_before, quantity_after]
+    optional:
+      - price_changed_on
+      - price_before
+      - price_after
+      - days_before
+      - days_after
+      - avg_daily_quantity_before
+      - avg_daily_quantity_after
+    ordered: false
+    columns:
+      price_before: {tolerance: {abs: 0.01}}
+      price_after: {tolerance: {abs: 0.01}}
+      avg_daily_quantity_before: {tolerance: {abs: 0.001}}  # 正解は小数4桁で丸め
+      avg_daily_quantity_after: {tolerance: {abs: 0.001}}
+
+  R1:
+    truth_table: truth_r1
+    keys: []
+    values: [avg_sessions_to_first_purchase]
+    optional: [persons, sessions]
+    ordered: false
+    columns:
+      avg_sessions_to_first_purchase: {tolerance: {abs: 0.001}}  # 正解は小数4桁で丸め
+
+  R2:
+    # トップ5の順位を比べる。同じ人数の商品どうしは順不同
+    truth_table: truth_r2
+    keys: []
+    values: [anchor_product_id, product_id]
+    optional: [persons, anchor_persons, rank_no]
+    ordered: true
+    rank_column: rank_no
+    tie_column: persons
