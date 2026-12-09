@@ -13,7 +13,7 @@ cd dbt-gcp-enhance/scripts/gen_graph
 uv run gen-graph \
   --manifest ../../dbt/target/semantic_manifest.json \
   --graph-name c1_graph \
-  --out ../../dbt/models/marts/graph \
+  --out ../../dbt/models/marts/c1_star/graph \
   --include-semantic-models fct_orders,fct_order_lines,dim_members   # 省略すると全部
 ```
 
@@ -86,15 +86,27 @@ models:
 - `PROPERTIES ALL COLUMNS` と `MEASURE` は一緒に書けない（構文上、`MEASURE` は `PROPERTIES (...)` の中だけ）。なのでプロパティは semantic model に書いた entity・dimension と、MEASURE が参照する列だけになる
 - MEASURE が参照する列は、プロパティになければ足す（公式の例はすべて、集計する列をプロパティにも入れている）
 - 入次数 0 のノード（GRAPH_EXPAND の根）をレポートに出す。2つ以上なら `start_node` が要る
+- 1つの根から同じノードに2通り以上でたどり着くとき（例: 明細 → 注文 → 日付 と 明細 → 日付）は警告を出す。
+  GRAPH_EXPAND は失敗しないが、そのノードの列がエッジごとに分かれ `<エッジ名>_<ノード>_<プロパティ>` という名前になる（BigQuery で確認）
 
 ## BigQuery の構文の根拠
 
 - [Graph の Measures](https://docs.cloud.google.com/bigquery/docs/graph-measures): `MEASURE(<式>) AS <名前> [OPTIONS(...)]`、使える集計は SUM・AVG・COUNT・MIN・MAX（DISTINCT 可）、`COUNT(*)`・`COUNT(1)`・WHERE 付き集計・ウィンドウ関数・サブクエリは不可。多対多の中間テーブルは「中間テーブルをノードにして、そのテーブル自身から各ディメンションへ多対一のエッジ（SOURCE = 中間テーブル）」。エッジに新しいプロパティがなければ `NO PROPERTIES`
 - [Graph のスキーマ文](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/graph-schema-statements): `NODE TABLES` は必須、`EDGE TABLES` は任意。同じテーブルを複数の要素に使うときはエイリアス必須。`KEY` を省くとテーブルの主キーを使う（dbt のテーブルにはないので明示する）。`REFERENCES` の後ろはエイリアス
 
-## 未確認（実際の BigQuery / Fusion で確かめる）
+## BigQuery / Fusion で確かめたこと（M4、dbt Fusion 2.0.14・オンデマンド）
 
-- 生成した DDL が BigQuery で通るか（まだ Google Cloud に何もない）
-- Fusion が書く `semantic_manifest.json` の実物。今は Fusion のソース（`crates/dbt-schemas/src/schemas/semantic_layer/`）とドキュメントの例から形を決めている
-- MEASURE が「プロパティ」ではなく「列」を直接参照できるか（指標名と列名が同じときに効く。レポートに警告を出す）
-- 根がファクトの末端（例: `fct_returns`）になるとき、GRAPH_EXPAND の結果がどうなるか
+C1 のスター（`dbt/models/marts/c1_star/`）の semantic model から生成した `c1_graph` で確かめた。
+
+- Fusion 2.0.14 の `dbt parse` は、有償プラットフォームがなくても `target/semantic_manifest.json` を書く（semantic manifest の検証だけ dbt1005 の warning で飛ばす）。形は「新しい書式」で、このスクリプトはそのまま読めた
+- 生成した DDL は `property_graph` materialization でそのまま通る（`LABEL ... PROPERTIES`、`MEASURE(...) OPTIONS(description=...)`、`<expr> AS <name>` のプロパティ）
+- `MEASURE(SUM(case when not is_cancelled then line_amount else 0 end))` のような CASE 入りの集計も通り、正解と一致した
+- エッジの向き: BigQuery は SOURCE / DESTINATION ではなく多対一の関係から根を決める。このスクリプト（子 → 親で書く）が出す根と、BigQuery のエラーメッセージ（`Root node tables found: ...`）が一致した。親 → 子で書いた smoke の Graph（`dbt/models/smoke/`）も、明細を根として `start_node` なしで通る
+- GRAPH_EXPAND の結果は根からの LEFT JOIN。根から届かない行は出てこない
+  - 例: `fct_returns → fct_order_lines` のエッジを張ると根は `fct_returns` だけになり、`start_node` なしの GRAPH_EXPAND は返品のある明細（金額で全体の約 3%）だけを集計する。C1 ではこのエッジを張らず、根を2つ（`fct_order_lines`・`fct_returns`）にして `start_node` を必須にした
+- 根が2つのグラフで `start_node` を省くとエラーになる（`The graph has multiple root node tables (2), but no start_node was provided`）
+- 2つの根から同じノード（`fct_orders`・`dim_product`）に届くのは問題ない。1つの根から2通りで届くときも失敗はせず、列名が `<エッジ名>_<ノード>_<プロパティ>` に分かれる
+
+## 未確認
+
+- MEASURE が「プロパティ」ではなく「列」を直接参照できるか（指標名と列名が同じときに効く。レポートに警告を出す）。C1 では指標名と列名をぶつけていないので試していない

@@ -304,10 +304,37 @@ def build_graph(
         report.warnings.append(
             f"根（入次数 0 のノード）が複数ある: {', '.join(report.roots)}。GRAPH_EXPAND では start_node を指定する"
         )
+    _warn_multiple_paths(report.roots, edges, report)
 
     report.nodes = [nodes[n] for n in sorted(nodes)]
     report.edges = edges
     return PropertyGraph(name=graph_name, nodes=report.nodes, edges=edges, report=report)
+
+
+def _warn_multiple_paths(roots: list[str], edges: list[Edge], report: Report) -> None:
+    """Warn when a root reaches the same node through more than one edge.
+
+    GRAPH_EXPAND still runs (checked on BigQuery), but that node's columns are split per edge and
+    renamed to <edge alias>_<node>_<property>, so a query has to pick one path explicitly."""
+    out_edges: dict[str, list[Edge]] = {}
+    for e in edges:
+        out_edges.setdefault(e.source_alias, []).append(e)
+    for root in roots:
+        seen = {root}
+        stack = [root]
+        incoming: dict[str, list[str]] = {}
+        while stack:
+            for e in out_edges.get(stack.pop(), []):
+                incoming.setdefault(e.destination_alias, []).append(e.alias)
+                if e.destination_alias not in seen:
+                    seen.add(e.destination_alias)
+                    stack.append(e.destination_alias)
+        for node, aliases in sorted(incoming.items()):
+            if len(aliases) > 1:
+                report.warnings.append(
+                    f"根 {root} から {node} に複数の経路でたどり着く（{', '.join(sorted(aliases))}）。"
+                    f"GRAPH_EXPAND の {node} の列はエッジごとに分かれ、<エッジ名>_{node}_<プロパティ> という名前になる"
+                )
 
 
 def _place_metric(metric: Metric, nodes: dict[str, Node], all_models: dict[str, SemanticModel], report: Report) -> None:

@@ -185,6 +185,52 @@ def test_multiple_roots_warn_about_start_node():
     assert any("start_node" in w for w in g.report.warnings)
 
 
+def test_two_paths_from_a_root_to_the_same_node_warn():
+    # lines -> orders -> dates と lines -> dates: 根 lines から dates に2通りでたどり着く
+    models = [
+        sm(
+            "orders",
+            [
+                {"name": "order", "type": "primary", "expr": "order_id"},
+                {"name": "date", "type": "foreign", "expr": "order_date"},
+            ],
+        ),
+        sm(
+            "lines",
+            [
+                {"name": "line", "type": "primary", "expr": "line_id"},
+                {"name": "order", "type": "foreign", "expr": "order_id"},
+                {"name": "date", "type": "foreign", "expr": "order_date"},
+            ],
+        ),
+        sm("dates", [{"name": "date", "type": "primary", "expr": "date_day"}]),
+    ]
+    g = build(models)
+    assert g.report.roots == ["lines"]
+    warnings = [w for w in g.report.warnings if "複数の経路" in w]
+    assert len(warnings) == 1
+    assert "根 lines から dates" in warnings[0]
+    assert "lines_to_dates, orders_to_dates" in warnings[0]
+
+
+def test_two_roots_sharing_a_node_do_not_warn_about_paths():
+    # lines -> orders と returns -> orders: orders の入次数は 2 だが、どちらの根から見ても経路は1つ
+    models = [
+        ORDERS,
+        sm(
+            "lines",
+            [{"name": "line", "type": "primary", "expr": "line_id"}, {"name": "order", "type": "foreign", "expr": "order_id"}],
+        ),
+        sm(
+            "returns",
+            [{"name": "ret", "type": "primary", "expr": "return_id"}, {"name": "order", "type": "foreign", "expr": "order_id"}],
+        ),
+    ]
+    g = build(models)
+    assert g.report.roots == ["lines", "returns"]
+    assert not any("複数の経路" in w for w in g.report.warnings)
+
+
 def test_dimension_expr_becomes_derived_property_and_entity_dimension_dedupe():
     models = [
         sm(
