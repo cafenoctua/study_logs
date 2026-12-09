@@ -1,5 +1,5 @@
 # Raw Vault の stage（datavault4dbt.stage）。raw_vault に stg_dv_ の名前で view として置く
-# - 入力は c1_star の staging（stg_oms_*・stg_pim_*）。src は staging を通して読む
+# - 入力は c1_star の staging（stg_oms_*・stg_pim_*・stg_ga4_*）。src・GA4 は staging を通して読む
 # - stage マクロは、ソースの列名を大文字にして出力する（datavault4dbt の仕様。BigQuery の列名は大文字小文字を区別しない）。
 #   列の description は、マクロが足す列（ldts・rsrc・ハッシュ）だけに書く
 # - ghost record（未知・誤りのダミー行）は作らない（enable_ghost_records: false。PIT を作らないため）
@@ -101,3 +101,95 @@ models:
         description: 商品のハッシュキー（product_id）
       - name: hd_product_s
         description: sat_product の属性のハッシュ
+
+  - name: stg_dv_ga4_events
+    description: "Raw Vault の stage。grain: 1行 = GA4 の1イベント（stg_ga4_events）。hub_device・nh_link_ga4_event のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: イベントの時刻（event_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: hk_ga4_event_nl
+        description: イベントのハッシュキー（event_key）
+      - name: hk_device_h
+        description: 端末のハッシュキー（user_pseudo_id）
+      - name: hk_session_h
+        description: セッションのハッシュキー（user_pseudo_id・ga_session_id）
+
+  - name: stg_dv_ga4_sessions
+    description: "Raw Vault の stage。grain: 1行 = GA4 の1セッション（stg_ga4_sessions）。hub_session・link_device_session のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: セッションの最初のイベントの時刻（session_start_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: hk_session_h
+        description: セッションのハッシュキー（user_pseudo_id・ga_session_id）
+      - name: hk_device_h
+        description: 端末のハッシュキー（user_pseudo_id）
+      - name: hk_device_session_l
+        description: 端末とセッションの組のハッシュキー（user_pseudo_id・ga_session_id）
+
+  - name: stg_dv_ga4_event_items
+    description: "Raw Vault の stage。grain: 1行 = GA4 の1イベントの items の1要素（stg_ga4_event_items）。nh_link_ga4_event_item のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: items を持つイベントの時刻（event_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: hk_ga4_event_item_nl
+        description: items の要素のハッシュキー（event_key・item_index）
+      - name: hk_ga4_event_nl
+        description: items を持つイベントのハッシュキー（event_key）
+      - name: hk_product_h
+        description: 商品のハッシュキー（item_id。NULL のときは unknown key）
+
+  - name: stg_dv_ga4_item_ids_prep
+    description: "GA4 のイベントの items のうち item_id がある要素の item_id と event_at。grain: 1行 = 1イベントの items の1要素。stg_dv_ga4_item_ids の入力"
+    columns:
+      - name: item_id
+        description: 商品 ID（GA4 の item_id）
+        data_tests:
+          - not_null
+      - name: event_at
+        description: items を持つイベントの時刻（UTC）
+
+  - name: stg_dv_ga4_item_ids
+    description: "Raw Vault の stage。grain: 1行 = item_id がある items の1要素（stg_dv_ga4_item_ids_prep）。hub_product のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: items を持つイベントの時刻（event_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: hk_product_h
+        description: 商品のハッシュキー（item_id）
+
+  - name: stg_dv_ga4_purchases_prep
+    description: "GA4 のイベントのうち transaction_id があるもの。grain: 1行 = 1イベント。stg_dv_ga4_purchases の入力"
+    columns:
+      - name: event_key
+        description: イベントのキー（stg_ga4_events）
+      - name: event_at
+        description: イベントの時刻（UTC）
+      - name: user_pseudo_id
+        description: 端末の ID
+      - name: ga_session_id
+        description: GA4 の ga_session_id
+      - name: transaction_id
+        description: GA4 の transaction_id
+        data_tests:
+          - not_null
+
+  - name: stg_dv_ga4_purchases
+    description: "Raw Vault の stage。grain: 1行 = transaction_id がある GA4 の1イベント（stg_dv_ga4_purchases_prep）。hub_order・link_order_session のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: イベントの時刻（event_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: hk_order_h
+        description: 注文のハッシュキー（transaction_id）
+      - name: hk_session_h
+        description: セッションのハッシュキー（user_pseudo_id・ga_session_id）
+      - name: hk_order_session_l
+        description: 注文とセッションの組のハッシュキー（transaction_id・user_pseudo_id・ga_session_id）
