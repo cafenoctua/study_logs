@@ -127,7 +127,7 @@ variable "business_glossary_location" {
 }
 
 variable "business_glossary_link_datasets" {
-  description = "用語を列に紐づけるデータセット。dbt build でテーブルができたデータセットだけを入れる（C3 / C4 は Mart ができたら足す）"
+  description = "用語を列に紐づけるデータセット。dbt build でテーブル・view ができたデータセットだけを入れる"
   type        = list(string)
-  default     = ["c1_star"]
+  default     = ["c1_star", "c2_graph", "c3_mart", "c4_mart"]
 }
