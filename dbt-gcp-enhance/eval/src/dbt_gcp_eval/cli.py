@@ -35,30 +35,43 @@ KcCheckerFactory = Callable[[argparse.Namespace, "HarnessConfig"], "KcChecker"]
 def bigquery_factory(args: argparse.Namespace) -> Warehouse:
     from .warehouse import BigQueryWarehouse
 
-    return BigQueryWarehouse(args.project, location=args.location, maximum_bytes_billed=args.max_bytes_billed)
+    return BigQueryWarehouse(
+        args.project, location=args.location, maximum_bytes_billed=args.max_bytes_billed, credentials=_credentials(args)
+    )
 
 
 def gemini_factory(args: argparse.Namespace, harness) -> "ChatClient":
     from .gemini import GeminiChatClient
 
-    return GeminiChatClient(location=harness.location)
+    return GeminiChatClient(location=harness.location, credentials=_credentials(args))
 
 
 def agent_factory(args: argparse.Namespace, harness) -> "AgentClient":
     from .gemini import GeminiAgentClient
 
-    return GeminiAgentClient(location=harness.location)
+    return GeminiAgentClient(location=harness.location, credentials=_credentials(args))
 
 
 def kc_checker_factory(args: argparse.Namespace, harness) -> "KcChecker":
     from .knowledge_catalog import DataplexKcChecker
 
-    return DataplexKcChecker(args.project, harness.knowledge_catalog)
+    return DataplexKcChecker(args.project, harness.knowledge_catalog, credentials=_credentials(args))
+
+
+def _credentials(args: argparse.Namespace):
+    from .auth import credentials
+
+    return credentials(getattr(args, "impersonate_service_account", None), args.project)
 
 
 def _add_common(p: argparse.ArgumentParser) -> None:
     p.add_argument("--project", default=os.environ.get("PROJECT_ID"), help="検証用プロジェクト（環境変数 PROJECT_ID でも可）")
     p.add_argument("--location", default="US", help="BigQuery のロケーション（既定 US）")
+    p.add_argument(
+        "--impersonate-service-account",
+        default=os.environ.get("IMPERSONATE_SERVICE_ACCOUNT"),
+        help="ADC の人として impersonate する SA（例: sa-eval のメール。環境変数 IMPERSONATE_SERVICE_ACCOUNT でも可）。空なら ADC のまま",
+    )
     p.add_argument(
         "--max-bytes-billed",
         type=int,

@@ -102,18 +102,20 @@ def require_stage_state(stage: str, populated: bool, state: KcState) -> None:
 class DataplexKcChecker:
     """Dataplex の REST API（v1）を ADC で読む本物。読むだけで、何も作らない・消さない。
 
-    - entry group のエントリ: GET {entry group}/entries（entry group がなければ 0 件とみなす）
+    - entry group のエントリ: GET {entry group}/entries（entry group がなければ 0 件とみなす。entry group 自身のエントリは数えない）
     - 業務用語集: GET {glossary}（なければ「ない」）
     """
 
-    def __init__(self, project: str, settings: KcSettings, session=None) -> None:
+    def __init__(self, project: str, settings: KcSettings, session=None, credentials=None) -> None:
         self.project = project
         self.settings = settings
         if session is None:
             import google.auth
             from google.auth.transport.requests import AuthorizedSession
 
-            creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+            creds = credentials
+            if creds is None:
+                creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
             session = AuthorizedSession(creds)
         self._session = session
 
@@ -134,7 +136,9 @@ class DataplexKcChecker:
             page = self._get(f"{entry_group}/entries", params)
             if page is None:
                 return n
-            n += len(page.get("entries") or [])
+            # entry group を作ると、Dataplex がその entry group 自身のエントリ（entryType が entrygroup）を自動で作る。
+            # これは dbt のメタデータではないので数えない
+            n += sum(1 for e in page.get("entries") or [] if not str(e.get("entryType", "")).endswith("/entryTypes/entrygroup"))
             token = page.get("nextPageToken")
             if not token:
                 return n

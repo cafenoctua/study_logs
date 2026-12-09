@@ -51,7 +51,17 @@ def test_observe_empty_catalog():
 def test_observe_populated_catalog_with_paging():
     session = FakeSession({
         f"{EG}/entries": [
-            FakeResponse(200, {"entries": [{"name": "e1"}, {"name": "e2"}], "nextPageToken": "t"}),
+            FakeResponse(
+                200,
+                {
+                    "entries": [
+                        {"name": "eg_entry", "entryType": "projects/655216118709/locations/global/entryTypes/entrygroup"},
+                        {"name": "e1"},
+                        {"name": "e2"},
+                    ],
+                    "nextPageToken": "t",
+                },
+            ),
             FakeResponse(200, {"entries": [{"name": "e3"}]}),
         ],
         GL: [FakeResponse(200, {"name": GL, "termCount": 7})],

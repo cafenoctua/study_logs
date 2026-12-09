@@ -12,8 +12,9 @@
 ```sh
 cd dbt-gcp-enhance/eval
 uv sync
-# ADC で sa-eval を impersonate しておく（鍵は作らない）
-# gcloud auth application-default login --impersonate-service-account=<sa-eval のメール>
+# sa-eval を impersonate する（鍵は作らない）。ADC は人のままにして、このプロセスの中だけで impersonate する
+# （ADC そのものを sa-eval にすると、同じ ADC を使う dbt が動かなくなる）。--impersonate-service-account でも可
+export IMPERSONATE_SERVICE_ACCOUNT=<sa-eval のメール>   # terraform output sa_eval_email
 
 # eval.attempts と集計の view eval.accuracy を作る（何度流してもよい。足した列は ALTER で足す。データセット eval は Terraform が作る）
 uv run dbt-gcp-eval init --project <PROJECT_ID>
@@ -146,7 +147,7 @@ uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> --stage kc_off --config C1
 - 応答に `generated_sql` が複数あるときは最後のものを採点する。SQL がない応答は不正解（`SQL がない`）として記録する
 - API の呼び出しが失敗した試行は記録しない（次の実行でやり直される）
 
-### 権限（呼び出す人・`sa-eval`。ADC で impersonate）
+### 権限（呼び出す人・`sa-eval`。`IMPERSONATE_SERVICE_ACCOUNT` で impersonate）
 
 | 何をする | ロール |
 |---|---|
@@ -165,6 +166,7 @@ chat の宛先は `projects/<P>/locations/<location>` なので、`dataAgents.ch
 | `src/dbt_gcp_eval/compare.py` | 結果と正解の照合、結果のハッシュ |
 | `src/dbt_gcp_eval/sql_metrics.py` | JOIN 数・行数・CTE 数 |
 | `src/dbt_gcp_eval/warehouse.py` | BigQuery の interface と本物の実装 |
+| `src/dbt_gcp_eval/auth.py` | 認証（ADC のまま、または ADC の人として SA を impersonate） |
 | `src/dbt_gcp_eval/scoring.py` | 1回の回答を採点して `eval.attempts` の1行にする。正答率のまとめ |
 | `src/dbt_gcp_eval/contamination.py` | 混入（構成の公開層の外の参照）の判定 |
 | `src/dbt_gcp_eval/cli.py` | CLI（`init` / `score` / `score-human` / `accuracy` / `agents-sync` / `gemini-run`） |

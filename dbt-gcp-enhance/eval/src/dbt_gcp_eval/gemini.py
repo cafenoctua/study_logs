@@ -247,12 +247,12 @@ class AgentClient(Protocol):
 
 
 class GeminiAgentClient:
-    """DataAgentServiceClient（v1）で動く本物。認証は ADC。"""
+    """DataAgentServiceClient（v1）で動く本物。認証は ADC か、渡した credentials（impersonation）。"""
 
-    def __init__(self, location: str = "global") -> None:
+    def __init__(self, location: str = "global", credentials=None) -> None:
         from google.cloud import geminidataanalytics as gda
 
-        self._client = gda.DataAgentServiceClient(client_options=_client_options(location))
+        self._client = gda.DataAgentServiceClient(client_options=_client_options(location), credentials=credentials)
 
     def get(self, name: str):
         from google.api_core import exceptions as gexc
@@ -370,11 +370,11 @@ class ChatClient(Protocol):
 class GeminiChatClient:
     """google-cloud-geminidataanalytics の DataChatServiceClient（v1）で動く本物。認証は ADC。"""
 
-    def __init__(self, location: str = "global") -> None:
+    def __init__(self, location: str = "global", credentials=None) -> None:
         from google.cloud import geminidataanalytics as gda
 
         self._gda = gda
-        self._client = gda.DataChatServiceClient(client_options=_client_options(location))
+        self._client = gda.DataChatServiceClient(client_options=_client_options(location), credentials=credentials)
 
     def chat(self, request, timeout: float) -> list[dict[str, Any]]:
         stream = self._client.chat(request=request, timeout=timeout)
