@@ -47,6 +47,7 @@ class BigQueryWarehouse:
         location: str = "US",
         maximum_bytes_billed: int | None = 10 * 1024**3,
         labels: dict[str, str] | None = None,
+        credentials=None,
     ) -> None:
         from google.cloud import bigquery  # テストで読み込まずに済むようにここで import
 
@@ -55,7 +56,7 @@ class BigQueryWarehouse:
         self.location = location
         self.maximum_bytes_billed = maximum_bytes_billed
         self.labels = labels or {"app": "dbt-gcp-eval"}
-        self._client = bigquery.Client(project=project, location=location)
+        self._client = bigquery.Client(project=project, location=location, credentials=credentials)
 
     def run_query(self, sql: str) -> QueryRun:
         from google.api_core import exceptions as gexc
