@@ -46,6 +46,12 @@ models:
         +tags: ["c1_star", "public"]
         +contract:
           enforced: true
+        graph:
+          # C1 の Graph（scripts/gen_graph で semantic model から生成する。手で編集しない）
+          # Graph は列を持たないので contract は付けない
+          +tags: ["graph"]
+          +contract:
+            enforced: false
     smoke:
       # 動作確認用。既定では無効
       +schema: c1_star
