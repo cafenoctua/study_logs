@@ -1,0 +1,253 @@
+# C2: Raw Vault の上に直接張る Graph と、Satellite の履歴 view（M6 = cafenoctua/notes#126）
+# - c2_graph（データセット）に置く。Gemini のエージェントに渡す C2 の公開層は、この Graph と view だけ
+# - view は raw_vault だけを読む。公開層なので contract を enforced にする（view なので制約は付けない）
+# - description には「何か」だけを書く（dbt/README.md「description の書き方」）
+models:
+  # ---------------------------------------------------------------- Graph
+  # ノードとエッジの定義は macros/c2_graph.sql。3つとも同じ定義から、ノードの組み合わせを変えて作る
+  - name: c2_graph
+    description: |
+      C2 の Property Graph（16 ノード・18 エッジ）。Raw Vault の Hub・Link（non-historized link も）をノードにし、Link から Hub・Link へ多対一のエッジを張る。
+      Satellite は履歴 view（c2_sat_*_history）をノードにして、親の Hub・Link へエッジを張る。セッションの属性（c2_session_attributes）は hub_session へ張る
+    config:
+      contract:
+        enforced: false
+
+  - name: c2_graph_orders
+    description: |
+      c2_graph のうち注文・商品の部分（10 ノード・9 エッジ）。hub_order・hub_product・hub_device、link_order_product・link_order_device・nh_link_return、
+      注文・明細・商品の版・商品の状態の履歴 view
+    config:
+      contract:
+        enforced: false
+
+  - name: c2_graph_ga4
+    description: |
+      c2_graph のうち端末・セッション・イベントの部分（9 ノード・9 エッジ）。hub_order・hub_product・hub_device・hub_session、
+      link_device_session・link_order_session・nh_link_ga4_event・nh_link_ga4_event_item、セッションの属性の view
+    config:
+      contract:
+        enforced: false
+
+  # ---------------------------------------------------------------- Satellite の履歴 view
+  - name: c2_sat_order_history
+    description: "注文の Satellite（raw_vault.sat_order）の履歴。grain: 1行 = 1注文 × 届いた時点。親は hub_order"
+    config:
+      contract:
+        enforced: true
+      meta:
+        grain: [hk_order_h, ldts]
+    data_tests:
+      - unique:
+          name: c2_sat_order_history_key_unique
+          column_name: "concat(hk_order_h, '|', cast(ldts as string))"
+    columns:
+      - name: hk_order_h
+        data_type: string
+        description: 注文のハッシュキー（raw_vault.hub_order）
+        data_tests:
+          - not_null
+      - name: ldts
+        data_type: timestamp
+        description: その行の内容が届いた時刻（OMS の ordered_at）
+        data_tests:
+          - not_null
+      - name: ledts
+        data_type: timestamp
+        description: 同じ注文の次の行の ldts（その行の内容が置き換えられた時刻）。最新の行は NULL
+      - name: ordered_at
+        data_type: timestamp
+        description: 注文の時刻（UTC）
+      - name: order_date
+        data_type: date
+        description: OMS の order_date（America/Los_Angeles の日付）
+      - name: order_status
+        data_type: string
+        description: OMS の注文の状態（completed・cancelled）
+      - name: currency
+        data_type: string
+        description: 通貨
+      - name: merchandise_amount
+        data_type: numeric
+        description: 商品の金額（USD）
+      - name: shipping_fee
+        data_type: numeric
+        description: 送料（USD）
+      - name: tax_amount
+        data_type: numeric
+        description: 税（USD）
+      - name: total_amount
+        data_type: numeric
+        description: 支払いの合計（merchandise_amount + shipping_fee + tax_amount。USD）
+
+  - name: c2_sat_order_line_history
+    description: "明細の Satellite（raw_vault.sat_order_line）の履歴。grain: 1行 = 1明細 × 届いた時点。親は link_order_product"
+    config:
+      contract:
+        enforced: true
+      meta:
+        grain: [hk_order_product_l, ldts]
+    data_tests:
+      - unique:
+          name: c2_sat_order_line_history_key_unique
+          column_name: "concat(hk_order_product_l, '|', cast(ldts as string))"
+    columns:
+      - name: hk_order_product_l
+        data_type: string
+        description: 明細のハッシュキー（raw_vault.link_order_product）
+        data_tests:
+          - not_null
+      - name: ldts
+        data_type: timestamp
+        description: その行の内容が届いた時刻（明細の注文の ordered_at）
+        data_tests:
+          - not_null
+      - name: ledts
+        data_type: timestamp
+        description: 同じ明細の次の行の ldts（その行の内容が置き換えられた時刻）。最新の行は NULL
+      - name: quantity
+        data_type: int64
+        description: 数量
+      - name: unit_price
+        data_type: numeric
+        description: 単価（USD）
+      - name: line_amount
+        data_type: numeric
+        description: 明細の金額（unit_price × quantity。USD）
+
+  - name: c2_sat_product_history
+    description: |
+      商品の版の Satellite（raw_vault.sat_product。PIM の履歴）の履歴。grain: 1行 = PIM の履歴の届いた1行（版 × 届いた時点）。親は hub_product。
+      時間の軸が2つある。effective_from / effective_to は PIM の版の有効期間、ldts / ledts はその行の内容が届いた時刻と置き換えられた時刻
+    config:
+      contract:
+        enforced: true
+      meta:
+        grain: [hk_product_h, ldts]
+    data_tests:
+      - unique:
+          name: c2_sat_product_history_key_unique
+          column_name: "concat(hk_product_h, '|', cast(ldts as string))"
+    columns:
+      - name: hk_product_h
+        data_type: string
+        description: 商品のハッシュキー（raw_vault.hub_product）
+        data_tests:
+          - not_null
+      - name: effective_from
+        data_type: timestamp
+        description: PIM の版が効き始める時刻（PIM の valid_from。America/Los_Angeles の0時）
+        data_tests:
+          - not_null
+      - name: effective_to
+        data_type: timestamp
+        description: PIM の版が効かなくなる時刻（PIM の valid_to）。最新の版は NULL
+      - name: ldts
+        data_type: timestamp
+        description: その行の内容が届いた時刻（PIM の recorded_at）
+        data_tests:
+          - not_null
+      - name: ledts
+        data_type: timestamp
+        description: 同じ商品・同じ effective_from の次の行の ldts（その行の内容が置き換えられた時刻）。最新の行は NULL
+      - name: list_price
+        data_type: numeric
+        description: その版の定価（USD）
+      - name: category
+        data_type: string
+        description: その版のカテゴリ
+
+  - name: c2_sat_product_state_history
+    description: "商品の状態の Satellite（raw_vault.sat_product_state。PIM の商品）の履歴。grain: 1行 = 1商品 × 届いた時点。親は hub_product"
+    config:
+      contract:
+        enforced: true
+      meta:
+        grain: [hk_product_h, ldts]
+    data_tests:
+      - unique:
+          name: c2_sat_product_state_history_key_unique
+          column_name: "concat(hk_product_h, '|', cast(ldts as string))"
+    columns:
+      - name: hk_product_h
+        data_type: string
+        description: 商品のハッシュキー（raw_vault.hub_product）
+        data_tests:
+          - not_null
+      - name: ldts
+        data_type: timestamp
+        description: その行の内容が届いた時刻（PIM の updated_at）
+        data_tests:
+          - not_null
+      - name: ledts
+        data_type: timestamp
+        description: 同じ商品の次の行の ldts（その行の内容が置き換えられた時刻）。最新の行は NULL
+      - name: product_name
+        data_type: string
+        description: 商品名
+      - name: category
+        data_type: string
+        description: PIM の商品のカテゴリ（届いた時点の値）
+      - name: list_price
+        data_type: numeric
+        description: PIM の商品の定価（届いた時点の値。USD）
+      - name: updated_at
+        data_type: timestamp
+        description: PIM で更新された時刻
+
+  # ---------------------------------------------------------------- セッションの属性 view
+  - name: c2_session_attributes
+    description: |
+      GA4 のセッションの属性。grain: 1行 = 1セッション（raw_vault.hub_session）。
+      raw_vault.nh_link_ga4_event（1行 = 1イベント）を hk_session_h ごとに集計したもの
+    config:
+      contract:
+        enforced: true
+      meta:
+        grain: [hk_session_h]
+    columns:
+      - name: hk_session_h
+        data_type: string
+        description: セッションのハッシュキー（raw_vault.hub_session）
+        data_tests:
+          - unique
+          - not_null
+      - name: ga_session_number
+        data_type: int64
+        description: イベントの ga_session_number（その端末の何回目のセッションか）の最大
+      - name: session_date
+        data_type: date
+        description: 最初のイベントの event_date（America/Los_Angeles の日付）
+      - name: session_start_at
+        data_type: timestamp
+        description: 最初のイベントの時刻
+      - name: session_end_at
+        data_type: timestamp
+        description: 最後のイベントの時刻
+      - name: event_count
+        data_type: int64
+        description: イベントの数
+      - name: page_view_count
+        data_type: int64
+        description: event_name = page_view のイベントの数
+      - name: view_item_count
+        data_type: int64
+        description: event_name = view_item のイベントの数
+      - name: add_to_cart_count
+        data_type: int64
+        description: event_name = add_to_cart のイベントの数
+      - name: purchase_event_count
+        data_type: int64
+        description: event_name = purchase のイベントの数
+      - name: device_category
+        data_type: string
+        description: event_at の順で最初の NULL でない GA4 の device.category
+      - name: country
+        data_type: string
+        description: event_at の順で最初の NULL でない GA4 の geo.country
+      - name: traffic_source
+        data_type: string
+        description: event_at の順で最初の NULL でない GA4 の traffic_source.source
+      - name: traffic_medium
+        data_type: string
+        description: event_at の順で最初の NULL でない GA4 の traffic_source.medium

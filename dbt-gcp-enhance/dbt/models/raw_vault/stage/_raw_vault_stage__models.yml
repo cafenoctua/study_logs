@@ -1,0 +1,195 @@
+# Raw Vault の stage（datavault4dbt.stage）。raw_vault に stg_dv_ の名前で view として置く
+# - 入力は c1_star の staging（stg_oms_*・stg_pim_*・stg_ga4_*）。src・GA4 は staging を通して読む
+# - stage マクロは、ソースの列名を大文字にして出力する（datavault4dbt の仕様。BigQuery の列名は大文字小文字を区別しない）。
+#   列の description は、マクロが足す列（ldts・rsrc・ハッシュ）だけに書く
+# - ghost record（未知・誤りのダミー行）は作らない（enable_ghost_records: false。PIT を作らないため）
+models:
+  - name: stg_dv_oms_order_lines_prep
+    description: "OMS の注文明細に、注文ヘッダの ordered_at を付けたもの。grain: 1行 = 1注文の1明細。stg_dv_oms_order_lines の入力"
+    columns:
+      - name: order_id
+        description: 注文 ID
+        data_tests:
+          - not_null
+      - name: line_number
+        description: 注文の中の明細番号
+        data_tests:
+          - not_null
+      - name: product_id
+        description: 商品 ID
+        data_tests:
+          - not_null
+      - name: quantity
+        description: 数量
+      - name: unit_price
+        description: 単価
+      - name: line_amount
+        description: 明細金額
+      - name: ordered_at
+        description: 明細の注文の ordered_at（stg_oms_orders）
+        data_tests:
+          - not_null
+
+  - name: stg_dv_oms_orders
+    description: "Raw Vault の stage。grain: 1行 = 1注文（stg_oms_orders）。hub_order・hub_device・link_order_device・sat_order のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: 注文の ordered_at
+      - name: rsrc
+        description: ソースのテーブル（src.oms_orders）
+      - name: hk_order_h
+        description: 注文のハッシュキー（order_id）
+      - name: hk_device_h
+        description: 端末のハッシュキー（user_pseudo_id）
+      - name: hk_order_device_l
+        description: 注文と端末の組のハッシュキー（order_id・user_pseudo_id）
+      - name: hd_order_s
+        description: sat_order の属性のハッシュ
+
+  - name: stg_dv_oms_order_lines
+    description: "Raw Vault の stage。grain: 1行 = 1注文の1明細（stg_dv_oms_order_lines_prep）。hub_order・hub_product・link_order_product・sat_order_line のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: 明細の注文の ordered_at
+      - name: rsrc
+        description: ソースのテーブル（src.oms_order_lines）
+      - name: hk_order_h
+        description: 注文のハッシュキー（order_id）
+      - name: hk_product_h
+        description: 商品のハッシュキー（product_id）
+      - name: hk_order_product_l
+        description: 明細のハッシュキー（order_id・product_id・line_number）
+      - name: hd_order_line_s
+        description: sat_order_line の属性のハッシュ
+
+  - name: stg_dv_oms_returns
+    description: "Raw Vault の stage。grain: 1行 = 1返品（stg_oms_returns）。hub_order・hub_product・nh_link_return のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: 返品の returned_at
+      - name: rsrc
+        description: ソースのテーブル（src.oms_returns）
+      - name: hk_return_nl
+        description: 返品のハッシュキー（return_id）
+      - name: hk_order_h
+        description: 注文のハッシュキー（order_id）
+      - name: hk_product_h
+        description: 商品のハッシュキー（product_id）
+      - name: hk_order_product_l
+        description: 返品した明細のハッシュキー（order_id・product_id・line_number）
+
+  - name: stg_dv_pim_products
+    description: "Raw Vault の stage。grain: 1行 = 1商品（stg_pim_products）。hub_product・sat_product_state のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: PIM の updated_at
+      - name: rsrc
+        description: ソースのテーブル（src.pim_products）
+      - name: hk_product_h
+        description: 商品のハッシュキー（product_id）
+      - name: hd_product_state_s
+        description: sat_product_state の属性のハッシュ
+
+  - name: stg_dv_pim_product_history
+    description: "Raw Vault の stage。grain: 1行 = PIM の履歴の届いた1行（stg_pim_product_history。訂正の前後の両方）。hub_product・sat_product のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: その行が PIM に届いた時刻（recorded_at）
+      - name: rsrc
+        description: ソースのテーブル（src.pim_product_history）
+      - name: hk_product_h
+        description: 商品のハッシュキー（product_id）
+      - name: hd_product_s
+        description: sat_product の属性のハッシュ
+
+  - name: stg_dv_ga4_events
+    description: "Raw Vault の stage。grain: 1行 = GA4 の1イベント（stg_ga4_events）。hub_device・nh_link_ga4_event のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: イベントの時刻（event_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: hk_ga4_event_nl
+        description: イベントのハッシュキー（event_key）
+      - name: hk_device_h
+        description: 端末のハッシュキー（user_pseudo_id）
+      - name: hk_session_h
+        description: セッションのハッシュキー（user_pseudo_id・ga_session_id）
+
+  - name: stg_dv_ga4_sessions
+    description: "Raw Vault の stage。grain: 1行 = GA4 の1セッション（stg_ga4_sessions）。hub_session・link_device_session のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: セッションの最初のイベントの時刻（session_start_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: hk_session_h
+        description: セッションのハッシュキー（user_pseudo_id・ga_session_id）
+      - name: hk_device_h
+        description: 端末のハッシュキー（user_pseudo_id）
+      - name: hk_device_session_l
+        description: 端末とセッションの組のハッシュキー（user_pseudo_id・ga_session_id）
+
+  - name: stg_dv_ga4_event_items
+    description: "Raw Vault の stage。grain: 1行 = GA4 の1イベントの items の1要素（stg_ga4_event_items）。nh_link_ga4_event_item のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: items を持つイベントの時刻（event_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: hk_ga4_event_item_nl
+        description: items の要素のハッシュキー（event_key・item_index）
+      - name: hk_ga4_event_nl
+        description: items を持つイベントのハッシュキー（event_key）
+      - name: hk_product_h
+        description: 商品のハッシュキー（item_id。NULL のときは unknown key）
+
+  - name: stg_dv_ga4_item_ids_prep
+    description: "GA4 のイベントの items のうち item_id がある要素の item_id と event_at。grain: 1行 = 1イベントの items の1要素。stg_dv_ga4_item_ids の入力"
+    columns:
+      - name: item_id
+        description: 商品 ID（GA4 の item_id）
+        data_tests:
+          - not_null
+      - name: event_at
+        description: items を持つイベントの時刻（UTC）
+
+  - name: stg_dv_ga4_item_ids
+    description: "Raw Vault の stage。grain: 1行 = item_id がある items の1要素（stg_dv_ga4_item_ids_prep）。hub_product のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: items を持つイベントの時刻（event_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: hk_product_h
+        description: 商品のハッシュキー（item_id）
+
+  - name: stg_dv_ga4_purchases_prep
+    description: "GA4 のイベントのうち transaction_id があるもの。grain: 1行 = 1イベント。stg_dv_ga4_purchases の入力"
+    columns:
+      - name: event_key
+        description: イベントのキー（stg_ga4_events）
+      - name: event_at
+        description: イベントの時刻（UTC）
+      - name: user_pseudo_id
+        description: 端末の ID
+      - name: ga_session_id
+        description: GA4 の ga_session_id
+      - name: transaction_id
+        description: GA4 の transaction_id
+        data_tests:
+          - not_null
+
+  - name: stg_dv_ga4_purchases
+    description: "Raw Vault の stage。grain: 1行 = transaction_id がある GA4 の1イベント（stg_dv_ga4_purchases_prep）。hub_order・link_order_session のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: イベントの時刻（event_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: hk_order_h
+        description: 注文のハッシュキー（transaction_id）
+      - name: hk_session_h
+        description: セッションのハッシュキー（user_pseudo_id・ga_session_id）
+      - name: hk_order_session_l
+        description: 注文とセッションの組のハッシュキー（transaction_id・user_pseudo_id・ga_session_id）

@@ -1,0 +1,4 @@
+packages:
+  # Raw Vault（hub・link・satellite）のマクロ。M5（cafenoctua/notes#125）で入れた
+  - package: ScalefreeCOM/datavault4dbt
+    version: 2.4.0

@@ -1,0 +1,582 @@
+# Raw Vault（C2・C3 で共有する内部層。M5 = cafenoctua/notes#125）。datavault4dbt で作る
+# - 公開層ではないので contract は付けない。テストだけ
+# - ハッシュは datavault4dbt の既定（MD5 の16進文字列。ビジネスキーは大文字にそろえ、前後の空白を除いてからハッシュする）
+# - ldts は、ソースで行ができた・届いた時刻（ordered_at・returned_at・updated_at・recorded_at・GA4 の event_at）。rsrc は source のテーブル名（src.oms_orders・ga4.events など）
+# - description には「何か」だけを書く（dbt/README.md「description の書き方」）
+models:
+  # ---------------------------------------------------------------- Hub
+  - name: hub_order
+    description: "注文の Hub。grain: 1行 = 1注文 ID。OMS の注文・明細・返品と GA4 の transaction_id に現れた注文 ID を1回ずつ持つ"
+    config:
+      meta:
+        grain: [hk_order_h]
+    columns:
+      - name: hk_order_h
+        description: 注文のハッシュキー（order_id の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: order_id
+        description: 注文 ID（OMS の order_id。GA4 の transaction_id と同じ値）
+        data_tests:
+          - unique
+          - not_null
+      - name: ldts
+        description: その注文 ID が最初に現れた行の ldts
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: その注文 ID が最初に現れたソースのテーブル（src.oms_orders など）
+        data_tests:
+          - not_null
+
+  - name: hub_product
+    description: "商品の Hub。grain: 1行 = 1商品 ID。PIM の商品・履歴、OMS の明細・返品、GA4 の items に現れた商品 ID を1回ずつ持つ"
+    config:
+      meta:
+        grain: [hk_product_h]
+    columns:
+      - name: hk_product_h
+        description: 商品のハッシュキー（product_id の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: product_id
+        description: 商品 ID（PIM の product_id。GA4 の item_id と同じ値）
+        data_tests:
+          - unique
+          - not_null
+      - name: ldts
+        description: その商品 ID が最初に現れた行の ldts
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: その商品 ID が最初に現れたソースのテーブル
+        data_tests:
+          - not_null
+
+  - name: hub_device
+    description: "端末の Hub。grain: 1行 = 1端末（user_pseudo_id）。OMS の注文と GA4 のイベントに現れた端末を1回ずつ持つ"
+    config:
+      meta:
+        grain: [hk_device_h]
+    columns:
+      - name: hk_device_h
+        description: 端末のハッシュキー（user_pseudo_id の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: user_pseudo_id
+        description: 端末の ID（OMS の ga_client_id。GA4 の user_pseudo_id と同じ値）
+        data_tests:
+          - unique
+          - not_null
+      - name: ldts
+        description: その端末が最初に現れた行の ldts
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: その端末が最初に現れたソースのテーブル
+        data_tests:
+          - not_null
+
+  - name: hub_session
+    description: "GA4 のセッションの Hub。grain: 1行 = 1セッション（user_pseudo_id × ga_session_id）。GA4 のイベントに現れたセッションを1回ずつ持つ"
+    config:
+      meta:
+        grain: [hk_session_h]
+    data_tests:
+      - unique:
+          name: hub_session_bk_unique
+          column_name: "concat(user_pseudo_id, '|', cast(ga_session_id as string))"
+    columns:
+      - name: hk_session_h
+        description: セッションのハッシュキー（user_pseudo_id・ga_session_id の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: user_pseudo_id
+        description: セッションの端末の ID（GA4 の user_pseudo_id）
+        data_tests:
+          - not_null
+      - name: ga_session_id
+        description: GA4 の event_params の ga_session_id（端末の中でセッションを区別する値）
+        data_tests:
+          - not_null
+      - name: ldts
+        description: そのセッションの最初のイベントの時刻（GA4 の event_at）
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+        data_tests:
+          - not_null
+
+  # ---------------------------------------------------------------- Link
+  - name: link_order_product
+    description: |
+      注文と商品の Link。grain: 1行 = 1明細（注文 × 商品 × 明細番号）。
+      line_number は dependent child key（ハッシュキーの入力にも入っている）
+    config:
+      meta:
+        grain: [hk_order_product_l]
+    columns:
+      - name: hk_order_product_l
+        description: 明細のハッシュキー（order_id・product_id・line_number の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: hk_order_h
+        description: 注文のハッシュキー（→ hub_order）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_order')
+                field: hk_order_h
+      - name: hk_product_h
+        description: 商品のハッシュキー（→ hub_product）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_product')
+                field: hk_product_h
+      - name: line_number
+        description: 注文の中の明細番号（1 始まり。OMS の line_number）
+        data_tests:
+          - not_null
+      - name: ldts
+        description: 明細の注文の ordered_at
+      - name: rsrc
+        description: ソースのテーブル（src.oms_order_lines）
+
+  - name: link_order_device
+    description: "注文と端末の Link。grain: 1行 = 1注文とその注文をした端末"
+    config:
+      meta:
+        grain: [hk_order_device_l]
+    columns:
+      - name: hk_order_device_l
+        description: 注文と端末の組のハッシュキー（order_id・user_pseudo_id の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: hk_order_h
+        description: 注文のハッシュキー（→ hub_order）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_order')
+                field: hk_order_h
+      - name: hk_device_h
+        description: 端末のハッシュキー（→ hub_device）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_device')
+                field: hk_device_h
+      - name: ldts
+        description: 注文の ordered_at
+      - name: rsrc
+        description: ソースのテーブル（src.oms_orders）
+
+  - name: nh_link_return
+    description: |
+      返品の non-historized link。grain: 1行 = 1返品（OMS の return_id）。
+      返品した明細（link_order_product）・注文・商品のハッシュキーと、返品の数量・返金額を持つ
+    config:
+      meta:
+        grain: [hk_return_nl]
+    columns:
+      - name: hk_return_nl
+        description: 返品のハッシュキー（return_id の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: hk_order_h
+        description: 注文のハッシュキー（→ hub_order）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_order')
+                field: hk_order_h
+      - name: hk_product_h
+        description: 商品のハッシュキー（→ hub_product）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_product')
+                field: hk_product_h
+      - name: hk_order_product_l
+        description: 返品した明細のハッシュキー（→ link_order_product）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('link_order_product')
+                field: hk_order_product_l
+      - name: ldts
+        description: 返品の returned_at
+      - name: rsrc
+        description: ソースのテーブル（src.oms_returns）
+      - name: return_id
+        description: 返品 ID（OMS の return_id）
+        data_tests:
+          - unique
+          - not_null
+      - name: line_number
+        description: 返品した明細の明細番号
+      - name: return_quantity
+        description: 返品した数量
+      - name: refund_amount
+        description: 返金額（USD。unit_price × return_quantity）
+      - name: returned_at
+        description: 返品した時刻（UTC）
+
+  - name: link_device_session
+    description: "端末とセッションの Link。grain: 1行 = 1セッションとその端末"
+    config:
+      meta:
+        grain: [hk_device_session_l]
+    columns:
+      - name: hk_device_session_l
+        description: 端末とセッションの組のハッシュキー（user_pseudo_id・ga_session_id の MD5。セッションのビジネスキーに端末が含まれるので hk_session_h と同じ値）
+        data_tests:
+          - unique
+          - not_null
+      - name: hk_device_h
+        description: 端末のハッシュキー（→ hub_device）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_device')
+                field: hk_device_h
+      - name: hk_session_h
+        description: セッションのハッシュキー（→ hub_session）
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_session')
+                field: hk_session_h
+      - name: ldts
+        description: セッションの最初のイベントの時刻
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+
+  - name: link_order_session
+    description: |
+      注文とセッションの Link。grain: 1行 = GA4 で transaction_id が現れた注文 × セッションの組。
+      GA4 の transaction_id があるイベントから作る。OMS にない transaction_id の組も含む
+    config:
+      meta:
+        grain: [hk_order_session_l]
+    columns:
+      - name: hk_order_session_l
+        description: 注文とセッションの組のハッシュキー（transaction_id・user_pseudo_id・ga_session_id の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: hk_order_h
+        description: 注文のハッシュキー（→ hub_order。GA4 の transaction_id の MD5）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_order')
+                field: hk_order_h
+      - name: hk_session_h
+        description: セッションのハッシュキー（→ hub_session）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_session')
+                field: hk_session_h
+      - name: ldts
+        description: その組で transaction_id が最初に現れたイベントの時刻
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+
+  - name: nh_link_ga4_event
+    description: |
+      GA4 のイベントの non-historized link。grain: 1行 = 1イベント（stg_ga4_events の event_key）。
+      端末・セッションのハッシュキーと、GA4 のイベントの値を持つ
+    config:
+      meta:
+        grain: [hk_ga4_event_nl]
+    columns:
+      - name: hk_ga4_event_nl
+        description: イベントのハッシュキー（event_key の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: hk_device_h
+        description: 端末のハッシュキー（→ hub_device）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_device')
+                field: hk_device_h
+      - name: hk_session_h
+        description: セッションのハッシュキー（→ hub_session）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_session')
+                field: hk_session_h
+      - name: ldts
+        description: イベントの時刻（event_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: event_key
+        description: イベントのキー（GA4 に ID がないため、staging で端末・時刻・イベント名・連番から作ったハッシュ）
+        data_tests:
+          - unique
+          - not_null
+      - name: event_date
+        description: イベントの日付（GA4 の event_date。America/Los_Angeles）
+        data_tests:
+          - not_null
+      - name: event_at
+        description: イベントの時刻（UTC）
+      - name: event_name
+        description: イベント名（page_view・view_item・add_to_cart・purchase など）
+        data_tests:
+          - not_null
+      - name: ga_session_number
+        description: event_params の ga_session_number（端末の何回目のセッションか）
+      - name: page_location
+        description: event_params の page_location
+      - name: transaction_id
+        description: GA4 の ecommerce.transaction_id。無効値は NULL
+      - name: purchase_revenue_usd
+        description: GA4 の購入金額（USD）
+      - name: total_item_quantity
+        description: GA4 の購入点数
+      - name: device_category
+        description: 端末の種類（desktop・mobile・tablet）
+      - name: country
+        description: 国
+      - name: traffic_source
+        description: 流入元（ユーザーの最初の流入）
+      - name: traffic_medium
+        description: 流入メディア（ユーザーの最初の流入）
+      - name: item_count
+        description: items の要素数
+
+  - name: nh_link_ga4_event_item
+    description: |
+      GA4 のイベントの items の non-historized link。grain: 1行 = 1イベントの items の1要素（event_key × item_index）。
+      すべてのイベント名の items を持つ。item_id が無効値（NULL）の要素は hk_product_h が unknown key（0 が 32 個）で、hub_product にない
+    config:
+      meta:
+        grain: [hk_ga4_event_item_nl]
+    columns:
+      - name: hk_ga4_event_item_nl
+        description: items の要素のハッシュキー（event_key・item_index の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: hk_ga4_event_nl
+        description: items を持つイベントのハッシュキー（→ nh_link_ga4_event）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('nh_link_ga4_event')
+                field: hk_ga4_event_nl
+      - name: hk_product_h
+        description: 商品のハッシュキー（→ hub_product。item_id が NULL のときは unknown key）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_product')
+                field: hk_product_h
+              config:
+                where: "hk_product_h != '00000000000000000000000000000000'"
+      - name: ldts
+        description: items を持つイベントの時刻（event_at）
+      - name: rsrc
+        description: ソースのテーブル（ga4.events）
+      - name: item_index
+        description: items の中の位置（0 始まり）
+        data_tests:
+          - not_null
+      - name: item_name
+        description: 商品名（GA4 の値。無効値は NULL）
+      - name: item_category
+        description: カテゴリ（GA4 の値。無効値は NULL）
+      - name: price_usd
+        description: GA4 の単価（USD）
+      - name: quantity
+        description: 数量
+      - name: item_revenue_usd
+        description: GA4 の item_revenue_in_usd（USD）
+
+  # ---------------------------------------------------------------- Satellite
+  - name: sat_order
+    description: |
+      注文の Satellite（hub_order）。grain: 1行 = 1注文 × 内容が変わって届いた時点（hk_order_h × ldts）。
+      OMS の注文ヘッダの属性を持つ。ソースには状態の変更の履歴がないので、今は1注文1行
+    config:
+      meta:
+        grain: [hk_order_h, ldts]
+    data_tests:
+      - unique:
+          name: sat_order_hk_ldts_unique
+          column_name: "concat(hk_order_h, '|', cast(ldts as string))"
+    columns:
+      - name: hk_order_h
+        description: 注文のハッシュキー（→ hub_order）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_order')
+                field: hk_order_h
+      - name: hd_order_s
+        description: 属性（ordered_at〜total_amount）のハッシュ。前の行と比べて内容が変わったかを見る
+      - name: ldts
+        description: 注文の ordered_at
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: ソースのテーブル（src.oms_orders）
+      - name: ordered_at
+        description: 注文した時刻（UTC）
+      - name: order_date
+        description: 注文日（OMS の order_date。America/Los_Angeles）
+      - name: order_status
+        description: OMS の注文の状態（completed / cancelled）
+      - name: currency
+        description: 通貨（USD）
+      - name: merchandise_amount
+        description: 商品金額の合計（明細の line_amount の合計。税・送料を含まない）
+      - name: shipping_fee
+        description: 送料
+      - name: tax_amount
+        description: 税
+      - name: total_amount
+        description: 請求額（merchandise_amount + shipping_fee + tax_amount）
+
+  - name: sat_order_line
+    description: |
+      明細の Satellite（link_order_product）。grain: 1行 = 1明細 × 内容が変わって届いた時点（hk_order_product_l × ldts）。
+      OMS の注文明細の数量・単価・明細金額を持つ
+    config:
+      meta:
+        grain: [hk_order_product_l, ldts]
+    data_tests:
+      - unique:
+          name: sat_order_line_hk_ldts_unique
+          column_name: "concat(hk_order_product_l, '|', cast(ldts as string))"
+    columns:
+      - name: hk_order_product_l
+        description: 明細のハッシュキー（→ link_order_product）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('link_order_product')
+                field: hk_order_product_l
+      - name: hd_order_line_s
+        description: 属性（quantity・unit_price・line_amount）のハッシュ
+      - name: ldts
+        description: 明細の注文の ordered_at
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: ソースのテーブル（src.oms_order_lines）
+      - name: quantity
+        description: 数量
+      - name: unit_price
+        description: 単価（USD。注文した時点の PIM の定価）
+      - name: line_amount
+        description: 明細金額（USD。unit_price × quantity）
+
+  - name: sat_product
+    description: |
+      商品の版の Satellite（hub_product）。grain: 1行 = PIM の履歴の届いた1行（hk_product_h × ldts）。
+      1商品に版（valid_from〜valid_to）が複数ある。あとから届いた訂正は、同じ valid_from で ldts が後の行として残る（誤りの行も消さない）
+    config:
+      meta:
+        grain: [hk_product_h, ldts]
+    data_tests:
+      - unique:
+          name: sat_product_hk_ldts_unique
+          column_name: "concat(hk_product_h, '|', cast(ldts as string))"
+    columns:
+      - name: hk_product_h
+        description: 商品のハッシュキー（→ hub_product）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_product')
+                field: hk_product_h
+      - name: hd_product_s
+        description: 属性（valid_from・valid_to・list_price・category）のハッシュ
+      - name: ldts
+        description: その行が PIM に届いた時刻（PIM の recorded_at）
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: ソースのテーブル（src.pim_product_history）
+      - name: valid_from
+        description: 版が効き始める時刻（America/Los_Angeles の0時）
+        data_tests:
+          - not_null
+      - name: valid_to
+        description: 版が効かなくなる時刻（次の版の valid_from）。最新の版は NULL
+      - name: list_price
+        description: その版の定価（USD）
+      - name: category
+        description: その版のカテゴリ
+
+  - name: sat_product_state
+    description: |
+      商品の状態の Satellite（hub_product）。grain: 1行 = 1商品 × 内容が変わって届いた時点（hk_product_h × ldts）。
+      PIM の pim_products（商品名と、その時点のカテゴリ・定価）を持つ
+    config:
+      meta:
+        grain: [hk_product_h, ldts]
+    data_tests:
+      - unique:
+          name: sat_product_state_hk_ldts_unique
+          column_name: "concat(hk_product_h, '|', cast(ldts as string))"
+    columns:
+      - name: hk_product_h
+        description: 商品のハッシュキー（→ hub_product）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_product')
+                field: hk_product_h
+      - name: hd_product_state_s
+        description: 属性（product_name・category・list_price・updated_at）のハッシュ
+      - name: ldts
+        description: PIM の updated_at
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: ソースのテーブル（src.pim_products）
+      - name: product_name
+        description: 商品名
+      - name: category
+        description: カテゴリ（pim_products に届いた時点の値）
+      - name: list_price
+        description: 定価（USD。pim_products に届いた時点の値）
+      - name: updated_at
+        description: PIM で最後に履歴が届いた時刻
