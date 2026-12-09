@@ -25,7 +25,7 @@ Terraform で作る検証用の Google Cloud リソース。実装は notes#112�
 
 | | プロジェクト単位 | 書ける（dataEditor） | 読める（dataViewer） |
 |---|---|---|---|
-| `sa-dbt` | `bigquery.jobUser` | `c1_star`・`raw_vault`・`c2_graph`・`c3_mart`・`c4_mart` | `src` |
+| `sa-dbt` | `bigquery.jobUser`、`bigquery.readSessionUser`（Fusion が Storage Read API を使うため） | `c1_star`・`raw_vault`・`c2_graph`・`c3_mart`・`c4_mart` | `src` |
 | `sa-eval` | `bigquery.jobUser`、`geminidataanalytics.dataAgentStatelessUser`・`dataAgentCreator`・`dataAgentUser`、`dataplex.catalogViewer` | `eval` | `truth` とモデルの5つ |
 | 自分 | Owner（プロジェクトを作った人に自動で付く） | すべて | すべて |
 

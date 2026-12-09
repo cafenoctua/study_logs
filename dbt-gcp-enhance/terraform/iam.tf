@@ -19,7 +19,9 @@ locals {
   # プロジェクト単位で渡すのはジョブの実行権限など最小限だけ。
   # bigquery.user / dataEditor / admin はデータセットを作れてしまうので渡さない
   project_roles = {
-    "dbt-jobUser"                 = { sa = "dbt", role = "roles/bigquery.jobUser" }
+    "dbt-jobUser" = { sa = "dbt", role = "roles/bigquery.jobUser" }
+    # dbt Fusion（v2）は結果の取得に BigQuery Storage Read API を使うので必須。データセットは作れない
+    "dbt-readSessionUser"         = { sa = "dbt", role = "roles/bigquery.readSessionUser" }
     "eval-jobUser"                = { sa = "eval", role = "roles/bigquery.jobUser" }
     "eval-dataAgentStatelessUser" = { sa = "eval", role = "roles/geminidataanalytics.dataAgentStatelessUser" }
     # 構成ごとのデータエージェントを作り（agents-sync）、chat で呼ぶ
