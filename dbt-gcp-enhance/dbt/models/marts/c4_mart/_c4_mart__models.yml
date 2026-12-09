@@ -8,10 +8,14 @@
 #
 # semantic model（MetricFlow）
 # - 1つの dbt プロジェクトでは semantic model・指標の名前が重複できないので、C1 と同じものに c4_ を付ける
-#   - semantic model 名 = モデル名（c4_fct_orders など）。Graph のラベルもこの名前になる
+#   - semantic model 名 = モデル名（c4_fct_orders など）
 #   - entity 名も c4_ を付ける（c4_product など）。C1 と同じ entity 名だと MetricFlow が C1 と C4 の semantic model を join できてしまう
 #   - 指標名も c4_ を付ける（c4_line_amount_not_cancelled など）。dimension 名は semantic model の中で閉じるので C1 と同じ
 # - alias が C1 と同じテーブル名なので、gen_graph が ref するモデル名を semantic model の config.meta.gen_graph.ref で明示する
+# - Graph（c4_graph）の名前は C1 の c1_graph と同じにする（Gemini の比較で名前の違いが効かないように）
+#   - ノードのラベル: semantic model の config.meta.gen_graph.label（fct_orders など。c4_ を付けない）
+#   - MEASURE 名: simple 指標の config.meta.gen_graph.measure_name（line_amount_not_cancelled など。c4_ を付けない）
+#   - エッジ名（fct_order_lines_to_fct_orders など）と start_node もラベルから決まるので C1 と同じ
 # - time spine は C1 の dim_date だけ（c4_dim_date には付けない）
 # - エッジの張り方・根は C1 と同じ（dbt/README.md の「C1 の Graph」）
 # - description には「何か」だけを書く（dbt/README.md の「description の書き方」）。どの指標が売上かは用語集に置く
@@ -32,8 +36,10 @@ models:
       config:
         meta:
           gen_graph:
-            # alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c4_ を付けない）
             ref: c4_dim_date
+            label: dim_date
     agg_time_dimension: calendar_date
     derived_semantics:
       dimensions:
@@ -118,8 +124,10 @@ models:
       config:
         meta:
           gen_graph:
-            # alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c4_ を付けない）
             ref: c4_dim_product
+            label: dim_product
     agg_time_dimension: updated_at
     constraints:
       - type: primary_key
@@ -160,6 +168,10 @@ models:
         type: simple
         agg: count_distinct
         expr: product_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: product_count
 
   - name: c4_dim_product_version
     description: |
@@ -180,8 +192,10 @@ models:
       config:
         meta:
           gen_graph:
-            # alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c4_ を付けない）
             ref: c4_dim_product_version
+            label: dim_product_version
     agg_time_dimension: valid_from
     constraints:
       - type: primary_key
@@ -252,8 +266,10 @@ models:
       config:
         meta:
           gen_graph:
-            # alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c4_ を付けない）
             ref: c4_fct_orders
+            label: fct_orders
     agg_time_dimension: order_date
     derived_semantics:
       entities:
@@ -336,21 +352,37 @@ models:
         type: simple
         agg: count
         expr: order_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: order_count
       - name: c4_order_count_not_cancelled
         description: is_cancelled = false の注文の数
         type: simple
         agg: count
         expr: case when not is_cancelled then order_id end
+        config:
+          meta:
+            gen_graph:
+              measure_name: order_count_not_cancelled
       - name: c4_merchandise_amount_total
         description: merchandise_amount の合計（USD）
         type: simple
         agg: sum
         expr: merchandise_amount
+        config:
+          meta:
+            gen_graph:
+              measure_name: merchandise_amount_total
       - name: c4_total_amount_total
         description: total_amount の合計（USD）
         type: simple
         agg: sum
         expr: total_amount
+        config:
+          meta:
+            gen_graph:
+              measure_name: total_amount_total
 
   - name: c4_fct_order_lines
     description: |
@@ -370,8 +402,10 @@ models:
       config:
         meta:
           gen_graph:
-            # alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c4_ を付けない）
             ref: c4_fct_order_lines
+            label: fct_order_lines
     agg_time_dimension: order_date
     constraints:
       - type: primary_key
@@ -441,26 +475,46 @@ models:
         type: simple
         agg: count
         expr: order_line_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: order_line_count
       - name: c4_quantity_total
         description: quantity の合計
         type: simple
         agg: sum
         expr: quantity
+        config:
+          meta:
+            gen_graph:
+              measure_name: quantity_total
       - name: c4_quantity_not_cancelled
         description: is_cancelled = false の明細の quantity の合計
         type: simple
         agg: sum
         expr: case when not is_cancelled then quantity else 0 end
+        config:
+          meta:
+            gen_graph:
+              measure_name: quantity_not_cancelled
       - name: c4_line_amount_total
         description: line_amount の合計（USD）
         type: simple
         agg: sum
         expr: line_amount
+        config:
+          meta:
+            gen_graph:
+              measure_name: line_amount_total
       - name: c4_line_amount_not_cancelled
         description: is_cancelled = false の明細の line_amount の合計（USD）
         type: simple
         agg: sum
         expr: case when not is_cancelled then line_amount else 0 end
+        config:
+          meta:
+            gen_graph:
+              measure_name: line_amount_not_cancelled
 
   - name: c4_fct_returns
     description: |
@@ -479,8 +533,10 @@ models:
       config:
         meta:
           gen_graph:
-            # alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c4_ を付けない）
             ref: c4_fct_returns
+            label: fct_returns
     agg_time_dimension: return_date
     constraints:
       - type: primary_key
@@ -542,16 +598,28 @@ models:
         type: simple
         agg: count
         expr: return_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: return_count
       - name: c4_return_quantity_total
         description: return_quantity の合計
         type: simple
         agg: sum
         expr: return_quantity
+        config:
+          meta:
+            gen_graph:
+              measure_name: return_quantity_total
       - name: c4_refund_amount_total
         description: refund_amount の合計（USD）
         type: simple
         agg: sum
         expr: refund_amount
+        config:
+          meta:
+            gen_graph:
+              measure_name: refund_amount_total
 
   - name: c4_fct_sessions
     description: |
@@ -571,8 +639,10 @@ models:
       config:
         meta:
           gen_graph:
-            # alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c4_ を付けない）
             ref: c4_fct_sessions
+            label: fct_sessions
     agg_time_dimension: session_date
     constraints:
       - type: primary_key
@@ -655,16 +725,28 @@ models:
         type: simple
         agg: count
         expr: session_key
+        config:
+          meta:
+            gen_graph:
+              measure_name: session_count
       - name: c4_purchase_session_count
         description: has_purchase = true のセッションの数
         type: simple
         agg: sum_boolean
         expr: has_purchase
+        config:
+          meta:
+            gen_graph:
+              measure_name: purchase_session_count
       - name: c4_page_view_total
         description: page_view_count の合計
         type: simple
         agg: sum
         expr: page_view_count
+        config:
+          meta:
+            gen_graph:
+              measure_name: page_view_total
 
   - name: c4_fct_item_views
     description: |
@@ -684,8 +766,10 @@ models:
       config:
         meta:
           gen_graph:
-            # alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c4_ を付けない）
             ref: c4_fct_item_views
+            label: fct_item_views
     agg_time_dimension: view_date
     constraints:
       - type: primary_key
@@ -737,11 +821,19 @@ models:
         type: simple
         agg: count
         expr: event_item_key
+        config:
+          meta:
+            gen_graph:
+              measure_name: item_view_count
       - name: c4_item_view_device_count
         description: user_pseudo_id の重複なしの数
         type: simple
         agg: count_distinct
         expr: user_pseudo_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: item_view_device_count
 
   - name: c4_fct_category_device_activity
     description: |
@@ -762,8 +854,10 @@ models:
       config:
         meta:
           gen_graph:
-            # alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # ref: alias が C1 と同じテーブル名なので、ref するモデル名を明示する
+            # label: Graph のノードのラベル（エイリアス）を C1 と同じにする（c4_ を付けない）
             ref: c4_fct_category_device_activity
+            label: fct_category_device_activity
     agg_time_dimension: first_viewed_date
     constraints:
       - type: primary_key
@@ -819,23 +913,40 @@ models:
         type: simple
         agg: count
         expr: case when view_item_count > 0 then category_device_key end
+        config:
+          meta:
+            gen_graph:
+              measure_name: viewed_device_count
       - name: c4_viewed_ordered_device_count
         description: view_item_count > 0 かつ oms_order_line_count > 0 の行の数
         type: simple
         agg: count
         expr: case when view_item_count > 0 and oms_order_line_count > 0 then category_device_key end
+        config:
+          meta:
+            gen_graph:
+              measure_name: viewed_ordered_device_count
       - name: c4_viewed_ordered_device_count_not_cancelled
         description: view_item_count > 0 かつ oms_order_line_count_not_cancelled > 0 の行の数
         type: simple
         agg: count
         expr: case when view_item_count > 0 and oms_order_line_count_not_cancelled > 0 then category_device_key end
+        config:
+          meta:
+            gen_graph:
+              measure_name: viewed_ordered_device_count_not_cancelled
       - name: c4_viewed_ga4_purchased_device_count
         description: view_item_count > 0 かつ ga4_purchase_item_count > 0 の行の数
         type: simple
         agg: count
         expr: case when view_item_count > 0 and ga4_purchase_item_count > 0 then category_device_key end
+        config:
+          meta:
+            gen_graph:
+              measure_name: viewed_ga4_purchased_device_count
 
   # C4 の Graph（graph/c4_graph.sql）。scripts/gen_graph で上の semantic model（c4_*）だけから生成する。手で編集しない
+  # ラベル・MEASURE 名を C1 と同じにしたので、c4_graph.sql は c1_graph.sql と ref() の先だけが違う
   # Graph は列を持たないので contract は付けない
   - name: c4_graph
     description: C4 の Property Graph（c4_mart のテーブルをノード・エッジにしたもの。semantic model から生成）

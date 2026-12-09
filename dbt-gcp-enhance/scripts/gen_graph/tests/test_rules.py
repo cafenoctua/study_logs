@@ -286,3 +286,127 @@ def test_unknown_include_name_fails():
 def test_sql_string_escapes_quotes_and_jinja():
     assert sql_string('a "b"\n') == '"a \\"b\\"\\n"'
     assert sql_string("x {{ y }}") == '"{% raw %}x {{ y }}{% endraw %}"'
+
+
+# --- label / MEASURE name overrides（config.meta.gen_graph.label / measure_name） -----------------------
+
+
+def test_label_override_is_used_for_nodes_edges_and_roots():
+    models = [
+        sm("c4_orders", [{"name": "c4_order", "type": "primary", "expr": "order_id"}], meta={"gen_graph": {"label": "orders"}}),
+        sm(
+            "c4_lines",
+            [
+                {"name": "c4_line", "type": "primary", "expr": "line_id"},
+                {"name": "c4_order", "type": "foreign", "expr": "order_id"},
+            ],
+            meta={"gen_graph": {"label": "lines", "ref": "c4_lines"}},
+        ),
+    ]
+    g = build(models)
+    assert [(n.alias, n.ref_name, n.semantic_model) for n in g.nodes] == [
+        ("lines", "c4_lines", "c4_lines"),
+        ("orders", "c4_orders", "c4_orders"),
+    ]
+    assert g.report.roots == ["lines"]
+    sql = render_sql(g)
+    assert "  {{ ref('c4_orders') }} AS orders\n    KEY (order_id)\n    LABEL orders PROPERTIES (" in sql
+    assert (
+        "  {{ ref('c4_lines') }} AS lines_to_orders\n"
+        "    KEY (line_id)\n"
+        "    SOURCE KEY (line_id) REFERENCES lines (line_id)\n"
+        "    DESTINATION KEY (order_id) REFERENCES orders (order_id)\n"
+        "    LABEL lines_to_orders NO PROPERTIES\n"
+    ) in sql
+    assert "c4_" not in sql.replace("ref('c4_", "")
+
+
+def test_measure_name_override_new_and_legacy_shapes():
+    meta = {"config": {"meta": {"gen_graph": {"measure_name": "revenue"}}}}
+    g = build([ORDERS], [simple("c4_revenue", "orders", "sum", expr="amount", **meta)])
+    m = g.nodes[0].measures[0]
+    assert (m.name, m.metric_name, m.sql) == ("revenue", "c4_revenue", "SUM(amount)")
+    assert "MEASURE(SUM(amount)) AS revenue" in render_sql(g)
+    assert any("c4_revenue: MEASURE 名は meta.gen_graph.measure_name" in n for n in g.report.notes)
+
+    legacy = [
+        sm(
+            "orders",
+            [{"name": "order", "type": "primary", "expr": "order_id"}],
+            measures=[{"name": "order_total", "agg": "sum", "expr": "amount"}],
+        )
+    ]
+    g = build(legacy, [{"name": "c4_revenue", "type": "simple", "type_params": {"measure": "order_total"}, **meta}])
+    assert [m.name for m in g.nodes[0].measures] == ["revenue"]
+
+
+def test_duplicate_labels_fail():
+    models = [ORDERS, sm("c4_orders", [{"name": "c4_order", "type": "primary", "expr": "order_id"}], meta={"gen_graph": {"label": "orders"}})]
+    with pytest.raises(GenGraphError, match="ノードのラベルが重複する: 'orders'"):
+        build(models)
+    # 対象を絞れば通る
+    assert [n.alias for n in build(models, include=["c4_orders"]).nodes] == ["orders"]
+
+
+def test_label_that_collides_with_an_edge_alias_fails():
+    models = [
+        ORDERS,
+        sm(
+            "lines",
+            [{"name": "line", "type": "primary", "expr": "line_id"}, {"name": "order", "type": "foreign", "expr": "order_id"}],
+        ),
+        sm("x", [{"name": "x", "type": "primary", "expr": "x_id"}], meta={"gen_graph": {"label": "lines_to_orders"}}),
+    ]
+    with pytest.raises(GenGraphError, match="エッジのエイリアスが重複する"):
+        build(models)
+
+
+def test_duplicate_measure_names_fail_across_nodes():
+    lines = sm("lines", [{"name": "line", "type": "primary", "expr": "line_id"}])
+    metrics = [
+        simple("a", "orders", "sum", expr="amount"),
+        simple("b", "lines", "sum", expr="amount", config={"meta": {"gen_graph": {"measure_name": "a"}}}),
+    ]
+    with pytest.raises(GenGraphError, match="MEASURE 名 'a' が重複する"):
+        build([ORDERS, lines], metrics)
+
+
+def test_measure_name_equal_to_a_property_on_another_node_fails():
+    # BigQuery: Property 'order_line_count' is defined as MEASURE, but there are other declarations with the same name
+    activity = sm(
+        "activity",
+        [{"name": "cd", "type": "primary", "expr": "cd_key"}],
+        dimensions=[{"name": "order_line_count", "type": "categorical"}],
+    )
+    lines = sm("lines", [{"name": "line", "type": "primary", "expr": "line_id"}])
+    with pytest.raises(GenGraphError, match="プロパティ名 'order_line_count'（activity）が MEASURE 名"):
+        build([activity, lines], [simple("order_line_count", "lines", "count", expr="line_id")])
+
+
+def test_measure_name_equal_to_a_column_another_measure_exposes_fails():
+    # MEASURE が参照する列はプロパティになるので、別のノードの MEASURE 名とぶつかる
+    lines = sm("lines", [{"name": "line", "type": "primary", "expr": "line_id"}])
+    metrics = [
+        simple("quantity", "orders", "count", expr="order_id"),
+        simple("quantity_total", "lines", "sum", expr="quantity"),
+    ]
+    with pytest.raises(GenGraphError, match="プロパティ名 'quantity'（lines）"):
+        build([ORDERS, lines], metrics)
+
+
+@pytest.mark.parametrize(
+    "meta, match",
+    [
+        ({"gen_graph": {"label": "not an identifier"}}, "エイリアスに使えない"),
+        ({"gen_graph": {"label": 1}}, "文字列にする"),
+        ({"gen_graph": "orders"}, "mapping にする"),
+    ],
+)
+def test_invalid_label_override_fails(meta, match):
+    with pytest.raises(GenGraphError, match=match):
+        build([sm("orders", [{"name": "order", "type": "primary", "expr": "order_id"}], meta=meta)])
+
+
+def test_invalid_measure_name_override_fails():
+    with pytest.raises(GenGraphError, match="measure_name が識別子ではない"):
+        build([ORDERS], [simple("a", "orders", "sum", expr="x", config={"meta": {"gen_graph": {"measure_name": "a-b"}}})])

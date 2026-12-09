@@ -1,11 +1,11 @@
 {{ config(static_analysis='off') }}
 -- T1（C4: Graph の Measures）: 2021-01 の売上を、購入した時点のカテゴリで集計
 -- 業務の定義（売上の計算・除外する注文・カテゴリ）は Knowledge Catalog の用語集を見る（README「description の書き方」）
--- 購入した時点のカテゴリは c4_fct_order_lines → c4_dim_product_version（注文した時刻に有効だった版）でたどる
+-- 購入した時点のカテゴリは fct_order_lines → dim_product_version（注文した時刻に有効だった版）でたどる
 select
-    c4_dim_product_version_category as category,
-    AGG(c4_fct_order_lines_c4_line_amount_not_cancelled) as sales_amount
-from GRAPH_EXPAND({{ graph_name('c4_graph') }}, start_node => 'c4_fct_order_lines')
-where c4_fct_order_lines_order_date between date '2021-01-01' and date '2021-01-31'
+    dim_product_version_category as category,
+    AGG(fct_order_lines_line_amount_not_cancelled) as sales_amount
+from GRAPH_EXPAND({{ graph_name('c4_graph') }}, start_node => 'fct_order_lines')
+where fct_order_lines_order_date between date '2021-01-01' and date '2021-01-31'
 group by category
 order by category

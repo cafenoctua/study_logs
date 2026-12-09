@@ -73,9 +73,13 @@ def render_report(report: Report) -> str:
     lines.append("")
     lines.append("## ノード")
     for n in report.nodes:
-        lines.append(f"- {n.alias}: ref('{n.ref_name}') KEY ({n.key}) プロパティ {len(n.properties)}")
+        origin = f"（semantic model {n.semantic_model}）" if n.semantic_model and n.semantic_model != n.alias else ""
+        lines.append(f"- {n.alias}{origin}: ref('{n.ref_name}') KEY ({n.key}) プロパティ {len(n.properties)}")
         for m in n.measures:
-            lines.append(f"  - MEASURE({m.sql}) AS {m.name}  [{m.metric_type_source}]")
+            source = m.metric_type_source
+            if m.metric_name and m.metric_name != m.name:
+                source = f"指標 {m.metric_name}、{source}"
+            lines.append(f"  - MEASURE({m.sql}) AS {m.name}  [{source}]")
     lines.append("")
     lines.append("## エッジ（多対一）")
     if report.edges:

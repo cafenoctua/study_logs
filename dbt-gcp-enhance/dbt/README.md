@@ -171,7 +171,7 @@ ratio 指標（MetricFlow にだけある。Graph には生成されない）: `
   - dimension 名に `year`・`quarter`・`month` は使えない（MetricFlow の時間の粒度の予約語）。`calendar_year` などにした（Graph のプロパティも `year AS calendar_year`）
   - entity 名に `order` は使えない（MetricFlow が生成する SQL の `AS order` が BigQuery の予約語でエラーになる）。`sales_order` にした
   - Graph のプロパティ名は、ノードをまたいでも MEASURE と通常のプロパティで同じ名前にできない（BigQuery の `CREATE PROPERTY GRAPH` が `Property 'order_line_count' is defined as MEASURE, but there are other declarations with the same name` で失敗する）。
-    `fct_category_device_activity` の明細の数の列を `order_line_count` にしたら、`fct_order_lines` の指標 `order_line_count` とぶつかったので `oms_order_line_count` にした。MEASURE が参照する列はプロパティになるので、列名と指標名はグラフ全体で重ならないようにする。通常のプロパティどうし（`category` など）は同じ名前でよい
+    `fct_category_device_activity` の明細の数の列を `order_line_count` にしたら、`fct_order_lines` の指標 `order_line_count` とぶつかったので `oms_order_line_count` にした。MEASURE が参照する列はプロパティになるので、列名と指標名はグラフ全体で重ならないようにする。通常のプロパティどうし（`category` など）は同じ名前でよい。gen_graph はこの衝突を生成前にエラーにする
 - 時間の dimension の列（`order_date`）はそのまま entity にできない（1つの列には entity か dimension のどちらか）。`dim_date` へのキーは `derived_semantics.entities` で式として足した
 
 ### MetricFlow の検証（`mf validate-configs`）
@@ -199,24 +199,40 @@ $DBT parse                                  # Fusion で target/semantic_manifes
 
 ## C1 の Graph（`c1_graph`）
 
-`models/marts/c1_star/graph/c1_graph.sql` は `scripts/gen_graph` の生成物。semantic model を変えたら作り直してコミットする。
+`models/marts/c1_star/graph/c1_graph.sql`（と C4 の `models/marts/c4_mart/graph/c4_graph.sql`）は `scripts/gen_graph` の生成物。semantic model を変えたら作り直してコミットする。
+
+semantic manifest には C1 と C4 の semantic model が両方入っている。**`--include-semantic-models` で各グラフの9つを必ず指定する**
+（指定しないと両方が1つの Graph に入ろうとして、ラベルの重複のエラーで止まる）。
 
 ```sh
 cd dbt-gcp-enhance/dbt
 $DBT parse                                   # target/semantic_manifest.json を更新
 
 cd ../scripts/gen_graph
-uv run gen-graph \
-  --manifest ../../dbt/target/semantic_manifest.json \
-  --graph-name c1_graph \
-  --out ../../dbt/models/marts/c1_star/graph
-uv run gen-graph ... --check                 # 生成物が最新か（違えば終了コード 1）
+C1=dim_date,dim_product,dim_product_version,fct_orders,fct_order_lines,fct_returns,fct_sessions,fct_item_views,fct_category_device_activity
+C4=c4_dim_date,c4_dim_product,c4_dim_product_version,c4_fct_orders,c4_fct_order_lines,c4_fct_returns,c4_fct_sessions,c4_fct_item_views,c4_fct_category_device_activity
+
+uv run gen-graph --manifest ../../dbt/target/semantic_manifest.json \
+  --graph-name c1_graph --out ../../dbt/models/marts/c1_star/graph --include-semantic-models $C1
+uv run gen-graph --manifest ../../dbt/target/semantic_manifest.json \
+  --graph-name c4_graph --out ../../dbt/models/marts/c4_mart/graph --include-semantic-models $C4
+
+# 生成物が最新か（違えば終了コード 1。書き込まない）
+uv run gen-graph --manifest ../../dbt/target/semantic_manifest.json \
+  --graph-name c1_graph --out ../../dbt/models/marts/c1_star/graph --include-semantic-models $C1 --check
+uv run gen-graph --manifest ../../dbt/target/semantic_manifest.json \
+  --graph-name c4_graph --out ../../dbt/models/marts/c4_mart/graph --include-semantic-models $C4 --check
 
 cd ../../dbt
-$DBT build -s c1_graph                       # Graph を作り直す（テーブルのデータは作らない）
+$DBT build -s c1_graph c4_graph              # Graph を作り直す（テーブルのデータは作らない）
 ```
 
-- semantic model 名がそのままノードのラベルになるので、`GRAPH_EXPAND` の列名は `<semantic model 名>_<プロパティ>`（例: `fct_order_lines_order_date`、`dim_product_category`、`fct_orders_order_count_not_cancelled`）
+- 既定では semantic model 名がそのままノードのラベルになるので、`GRAPH_EXPAND` の列名は `<semantic model 名>_<プロパティ>`（例: `fct_order_lines_order_date`、`dim_product_category`、`fct_orders_order_count_not_cancelled`）
+- C4 は semantic model・指標の名前に `c4_` が付く（1つの dbt プロジェクトで名前は一意）。Graph の名前は上書きして C1 と同じにしている
+  - semantic model の `config.meta.gen_graph.label` → ノードのラベル（エッジ名・`REFERENCES` もこのラベルを使う）
+  - simple 指標の `config.meta.gen_graph.measure_name` → MEASURE 名
+  - なので `c4_graph.sql` は `c1_graph.sql` と `ref()` の先だけが違い、`analyses/c4/` の列名・`start_node` も C1 と同じ（`models/marts/c4_mart/README.md`）
+  - 上書きでラベル・MEASURE 名が重複したり、MEASURE 名が別のノードのプロパティ名とぶつかったりすると、gen_graph が生成前にエラーにする（`scripts/gen_graph/README.md`）
 
 ### 根と start_node
 

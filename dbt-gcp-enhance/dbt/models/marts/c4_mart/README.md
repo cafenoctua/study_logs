@@ -8,8 +8,8 @@ cafenoctua/notes#128（M8）。C4 は Vault に会員の領域だけを入れる
 |---|---|
 | `c4_<C1 のモデル名>.sql`（9つ） | C1 のスター（`c1_star`）のモデルを `ref` して `select *` するだけ |
 | `_c4_mart__models.yml` | テーブル・列の description、contract、semantic model と指標（`c4_*`）、`c4_graph` の config |
-| `graph/c4_graph.sql` | `scripts/gen_graph` で `c4_*` の semantic model だけから生成した Graph（手で編集しない） |
-| `../../../analyses/c4/` | K1・K2・G2・T1・T2 を `c4_graph` で解く SQL（`analyses/c1/` と同じ形） |
+| `graph/c4_graph.sql` | `scripts/gen_graph` で `c4_*` の semantic model だけから生成した Graph（手で編集しない）。ラベル・MEASURE 名は `c1_graph` と同じ |
+| `../../../analyses/c4/` | K1・K2・G2・T1・T2 を `c4_graph` で解く SQL（`analyses/c1/` とはグラフ名だけが違う） |
 
 `dbt_project.yml` は変えていない。データセット・タグ・contract などは `_c4_mart__models.yml` の `config:` に書いた。
 
@@ -32,27 +32,32 @@ C1 のマートを、`c4_mart` の **テーブル** として写す（`select * 
 ## 名前の付け方
 
 1つの dbt プロジェクトでは、モデル・semantic model・指標の名前が重複できない（MetricFlow も semantic model 名と指標名の一意を求める）。
-なので C1 と同じものには `c4_` を付ける。BigQuery のテーブル名だけは C1 と同じにする。
+なので C1 と同じものには `c4_` を付ける。BigQuery のテーブル名と、Graph の中の名前（ラベル・MEASURE 名）は C1 と同じにする。
 
 | もの | C1 | C4 | 理由 |
 |---|---|---|---|
 | dbt のモデル名 | `fct_orders` | `c4_fct_orders` | dbt のモデル名はプロジェクトで一意 |
 | BigQuery のテーブル（`alias`） | `c1_star.fct_orders` | `c4_mart.fct_orders` | エージェントが見る名前を C1 とそろえる（データセットで分かれる） |
-| semantic model 名（= Graph のラベル） | `fct_orders` | `c4_fct_orders` | Fusion では既定でモデル名と同じ。semantic model 名は一意 |
+| semantic model 名 | `fct_orders` | `c4_fct_orders` | Fusion では既定でモデル名と同じ。semantic model 名は一意 |
+| Graph のラベル（ノードのエイリアス） | `fct_orders` | `fct_orders` | semantic model の `config.meta.gen_graph.label` で C1 と同じにする |
 | entity 名 | `sales_order`、`product` など | `c4_sales_order`、`c4_product` など | 同じ entity 名だと MetricFlow が C1 と C4 の semantic model を join できてしまう（`c4_fct_order_lines` から C1 の `dim_product` へ、など）。Graph には列名（expr）で出るので、名前の `c4_` は Graph に出てこない |
 | dimension 名 | `category` など | 同じ | semantic model の中で閉じる（`c4_product__category` のように entity で区別される） |
-| 指標名（= Graph の MEASURE 名） | `line_amount_not_cancelled` | `c4_line_amount_not_cancelled` | 指標名は一意 |
+| 指標名 | `line_amount_not_cancelled` | `c4_line_amount_not_cancelled` | 指標名は一意 |
+| Graph の MEASURE 名 | `line_amount_not_cancelled` | `line_amount_not_cancelled` | simple 指標の `config.meta.gen_graph.measure_name` で C1 と同じにする |
 | Graph | `c1_star.c1_graph` | `c4_mart.c4_graph` | |
 
 - `alias` が C1 と同じテーブル名なので、gen_graph が `ref()` するモデル名を semantic model の `config.meta.gen_graph.ref` で明示した（`node_relation.alias` のままだと `ref('fct_orders')` になり C1 を指す）
 - time spine は C1 の `dim_date` だけ。`c4_dim_date` には付けない
-- `GRAPH_EXPAND` の列名は `<ラベル>_<プロパティ>` なので、C4 では `c4_fct_order_lines_order_date`・`c4_dim_product_category`、指標は `c4_fct_order_lines_c4_line_amount_not_cancelled` のように `c4_` が2回出る
-- `start_node` も `c4_` 付き（`start_node => 'c4_fct_order_lines'`）
+- Graph の名前を C1 とそろえたのは、C1 と C4 の Gemini の比較で、名前の違い（`c4_` の有無）が結果に効かないようにするため
+  - `GRAPH_EXPAND` の列名（`<ラベル>_<プロパティ>`）は C1 と同じ: `fct_order_lines_order_date`・`dim_product_category`・`fct_order_lines_line_amount_not_cancelled`
+  - エッジ名（`fct_order_lines_to_fct_orders` など）と `start_node`（`start_node => 'fct_order_lines'`）も C1 と同じ
+  - C1 と C4 の Graph で違うのは、グラフ名（`c1_star.c1_graph` / `c4_mart.c4_graph`）と、ノード・エッジが指すテーブル（`ref()` の先）だけ
+- 上書きの仕組みは `scripts/gen_graph/README.md` の「ラベルと MEASURE 名の上書き」。上書きした名前が重複したり、MEASURE 名が別のノードのプロパティ名とぶつかったりすると、gen_graph が生成前にエラーにする
 
 ## Graph の作り直し方
 
 semantic manifest に C1 と C4 の semantic model が両方入ったので、**どちらの Graph も `--include-semantic-models` で対象を指定する**。
-指定しないと、C1 と C4 の semantic model がすべて1つの Graph に入る（`c1_graph` の `--check` も失敗する）。
+指定しないと、C1 と C4 の semantic model が1つの Graph に入ろうとして、ラベルが重複するエラー（`ノードのラベルが重複する: 'dim_date'`）で止まる。
 
 ```sh
 cd dbt-gcp-enhance/dbt
@@ -72,18 +77,22 @@ cd ../../dbt
 $DBT build -s tag:c4_mart      # c4_mart のテーブルと c4_graph（C1 のテーブルは作り直さない）
 ```
 
-- `c4_graph` は `c1_graph` から `c4_` を取り除くと1文字も違わない（ノード・エッジ・MEASURE・根が同じ）。根は `c4_fct_order_lines`・`c4_fct_returns`・`c4_fct_item_views`・`c4_fct_category_device_activity` の4つ
+- `c4_graph.sql` は `c1_graph.sql` と `ref()` の先（`ref('fct_orders')` / `ref('c4_fct_orders')`）だけが違う（ノード 9・エッジ 9 の 18 行。ラベル・プロパティ・MEASURE・エッジ名は同じ）。
+  `diff <(sed "s/ref('c4_/ref('/" c4_mart/graph/c4_graph.sql) c1_star/graph/c1_graph.sql` で差分なし
+- 根は C1 と同じ `fct_order_lines`・`fct_returns`・`fct_item_views`・`fct_category_device_activity` の4つ
 - 根と `start_node` の考え方は `dbt/README.md` の「C1 の Graph」と同じ
 
 ## BigQuery での確認（dbt Fusion 2.0.14・オンデマンド）
 
 - `dbt build -s tag:c4_mart`: 9テーブル + `c4_graph` + テスト 9 がすべて成功（warning は C1 と同じ、主キーが NOT ENFORCED・NUMERIC の精度）
+- ラベル・MEASURE 名を C1 にそろえたあと: `dbt build -s c4_graph c1_graph` が成功。`mf validate-configs` も ERRORS 0 / WARNINGS 0（指標の `config.meta` は MetricFlow の検証を通る）
 - `mf validate-configs`（dbt-metricflow 0.16.0）: 静的な検証、BigQuery に対する検証（semantic model・dimension・entity・measure・metric）とも ERRORS 0 / WARNINGS 0（C1 と C4 の両方）
   - `mf query --metrics c4_quantity_per_order_not_cancelled,c4_line_amount_per_order_not_cancelled` は 4.40043 / 66.9586（`truth.truth_g2` と同じ）
 - `gen-graph --check`: `c1_graph`・`c4_graph` とも差分なし（上の `--include-semantic-models` 付き）
 - `c4_graph` の DDL が参照するテーブルはすべて `c4_mart`（`c1_star` は出てこない）
 
 `analyses/c4/` の結果を正解（`truth.truth_*`）とキーの列で FULL OUTER JOIN し、片方にしかない行と、値の不一致（金額は 0.005、CVR・平均点数は 1e-6 の許容）を数えた。
+キーは NULL も等しいとみなして結合し（キーが NULL の行は 0）、片方にしかない行は各側に足した印の列で数えた。名前をそろえたあとの Graph で流し直しても同じ結果。
 
 | 問い | 結果 |
 |---|---|
@@ -105,15 +114,15 @@ cd dbt-gcp-enhance
 python3 scripts/count_models/count_models.py          # Markdown の表（--json で JSON）
 ```
 
-2026-12-09 の main + この PR の時点:
+2026-12-09 の main + この PR（ラベル・MEASURE 名の上書きを足したあと）の時点:
 
 | 構成 | モデル | SQL 行 | YAML 行（うち semantic） | semantic model | 指標（simple / ratio など） | Graph（ファイル / 行） | 問いの SQL（ファイル / 行） |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 共有 | 9 | 209 | 360（0） | 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 | C0 | 10 | 194 | 553（0） | 0 | 0 / 0 | 0 / 0 | 4 / 70 |
 | C1 | 10 | 194 | 868（315） | 9 | 22 / 3 | 1 / 175 | 5 / 66 |
-| C4 | 9 | 9 | 815（349） | 9 | 22 / 3 | 1 / 175 | 5 / 66 |
-| C4（C0 を含む） | 19 | 203 | 1368（349） | 9 | 22 / 3 | 1 / 175 | — |
+| C4 | 9 | 9 | 912（446） | 9 | 22 / 3 | 1 / 175 | 5 / 66 |
+| C4（C0 を含む） | 19 | 203 | 1465（446） | 9 | 22 / 3 | 1 / 175 | — |
 
 - 共有: staging（`models/staging/`。フェーズ B の CRM は除く）。どの構成の数にも入れない
 - C0: `c1_star` のスター（`dim_member` はフェーズ B なので除く）+ snapshot。YAML は `_c1_star__models.yml` から semantic model まわりの行を除いた数
@@ -125,14 +134,15 @@ python3 scripts/count_models/count_models.py          # Markdown の表（--json
 
 読み方
 
-- フェーズ A の C4 が新たに書く SQL は 9 行（写すだけ）。書く量のほとんどは YAML（列の description と contract が 466 行、semantic model が 349 行）
-- C1 の semantic model（315 行）より C4 の方が 34 行多いのは、`config.meta.gen_graph.ref`（alias を C1 と同じにしたため）の分
+- フェーズ A の C4 が新たに書く SQL は 9 行（写すだけ）。書く量のほとんどは YAML（列の description と contract が 466 行、semantic model が 446 行）
+- C1 の semantic model（315 行）より C4 の方が 131 行多い。34 行は `config.meta.gen_graph.ref`（alias を C1 と同じにしたため）、
+  97 行は Graph の名前を C1 にそろえる上書き（`label` 9 行、指標ごとの `measure_name` 4 行 × 22）
 - Graph は生成物なので、手で書く量には入らない（175 行）
 
 ## 未解決・あとでやること
 
-- `dbt/README.md` の「C1 の Graph」の作り直しの手順は `--include-semantic-models` なしのまま。この PR のあとは C1 の9つを指定しないと `c4_*` も入る。README を直す（別の PR。並行の M5 との衝突を避けてこの PR では触っていない）
-- `c4_` の付いたラベル・MEASURE 名（`c4_fct_order_lines_c4_line_amount_not_cancelled`）が、C1 と C4 の Gemini の比較にどれだけ効くかはわからない。
-  外すなら、gen_graph にラベル・MEASURE 名を上書きする meta（例: `meta.gen_graph.label`）を足すか、C4 を別の dbt プロジェクトに分ける
+- Gemini に見える名前のうち、BigQuery のテーブル名・Graph の名前は C1 とそろえたが、MetricFlow の名前（semantic model・entity・指標）は `c4_` 付きのまま。
+  C4 のエージェントに MetricFlow（`mf query` など）を使わせるなら、そこの名前は C1 と違う
 - C1 の YAML（description・semantic model）を変えたら、C4 の YAML も手で合わせる。列のずれは contract で気づけるが、description と指標の式のずれは気づけない
+  - 指標を足したら `measure_name` も付ける。付け忘れると `c4_graph` の MEASURE 名だけ `c4_` 付きになる（エラーにはならない。`c4_graph.sql` と `c1_graph.sql` の diff で気づける）
 - `c4_graph` の description は dbt の docs にだけ残る（`property_graph` materialization は persist_docs をしない。`c1_graph` も同じ）
