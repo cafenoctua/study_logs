@@ -17,6 +17,8 @@ uv run gen-graph \
   --include-semantic-models fct_orders,fct_order_lines,dim_members   # 省略すると全部
 ```
 
+- この dbt プロジェクトでは C1 と C4 の semantic model が同じ manifest に入るので、`--include-semantic-models` を必ず付ける（コマンドは `dbt/README.md` の「C1 の Graph」）
+
 - `<out>/<graph-name>.sql` に書く。生成したファイルはコミットする
 - `--check` を付けると書き込まず、ディスク上のファイルと違えば終了コード 1（CI 用）。入力エラーは 2
 - 標準出力に、生成したノード・エッジ・MEASURE と、生成しなかった指標とその理由を出す
@@ -33,7 +35,7 @@ uv run gen-graph \
 | simple 指標の集計 | `type_params.metric_aggregation_params`（`semantic_model`・`agg`・`non_additive_dimension` など） | `type_params.measure.name` → measure を探す |
 | 集計する式 | `metric_aggregation_params.expr`（Fusion）→ `type_params.expr` → 指標名 の順 | measure の `expr` → measure 名 |
 
-共通で使うフィールド: `semantic_models[].{name, node_relation.alias, entities[{name, type, expr, description}], dimensions[{name, type, expr, description}], config.meta}`、`metrics[].{name, type, description, filter, type_params}`。
+共通で使うフィールド: `semantic_models[].{name, node_relation.alias, entities[{name, type, expr, description}], dimensions[{name, type, expr, description}], config.meta}`、`metrics[].{name, type, description, filter, type_params, config.meta}`。
 
 ## ref() するモデル名の決め方
 
@@ -58,15 +60,63 @@ models:
             ref: dim_products
 ```
 
+## ラベルと MEASURE 名の上書き
+
+既定では、ノードのラベル（エイリアス）は semantic model 名、MEASURE 名は指標名になる。meta で上書きできる。
+
+| 上書きするもの | manifest のフィールド | YAML（Fusion の新しい書式） | 既定 |
+|---|---|---|---|
+| ノードのエイリアス・ラベル | `semantic_models[].config.meta.gen_graph.label` | モデルの `semantic_model: config: meta: gen_graph: label:` | semantic model 名 |
+| MEASURE 名 | `metrics[].config.meta.gen_graph.measure_name` | 指標の `config: meta: gen_graph: measure_name:` | 指標名 |
+
+```yaml
+models:
+  - name: c4_fct_orders
+    config:
+      alias: fct_orders
+    semantic_model:
+      enabled: true
+      config:
+        meta:
+          gen_graph:
+            ref: c4_fct_orders
+            label: fct_orders        # ノードのラベルを C1 と同じにする
+    metrics:
+      - name: c4_order_count
+        type: simple
+        agg: count
+        expr: order_id
+        config:
+          meta:
+            gen_graph:
+              measure_name: order_count   # MEASURE 名を C1 と同じにする
+```
+
+- 使いどころ: 1つの dbt プロジェクトでは semantic model・指標の名前が一意なので、同じスターを写した C4 は `c4_` を付けている。上書きで Graph の名前を C1 とそろえる
+- Fusion 2.0.14 の `dbt parse` は、指標の `config.meta` を `semantic_manifest.json` の `metrics[].config.meta` にそのまま書く（確認済み）。古い書式（dbt Core）でも同じ場所
+- エッジのエイリアス（`<元のラベル>_to_<先のラベル>`）、`SOURCE KEY ... REFERENCES`・`DESTINATION KEY ... REFERENCES`、根、レポートはすべて上書きしたラベルを使う。`ref()` は変わらない（上の「ref() するモデル名の決め方」）
+- `measure_name` は simple 指標で MEASURE を作るときだけ効く（ratio などは MEASURE にならない）
+- 値は識別子（英数字と `_`）の文字列にする。そうでなければ入力エラー（終了コード 2）
+- レポートのノード・MEASURE の行に、元の semantic model 名・指標名を出す
+
+生成前に止めるもの（入力エラー、終了コード 2）
+
+- ノードのラベルが重複する（例: C1 と C4 の semantic model を `--include-semantic-models` なしで1つの Graph に入れたとき）
+- ラベルがエッジのエイリアスとぶつかる
+- MEASURE 名が重複する（ノードをまたいでも）。BigQuery で通るかは確かめていないが、同じ名前の MEASURE は `GRAPH_EXPAND` で区別しにくいので止める
+- MEASURE 名と同じ名前の通常のプロパティが、グラフのどこかのノードにある。BigQuery の `CREATE PROPERTY GRAPH` が
+  `Property '<name>' is defined as MEASURE, but there are other declarations with the same name` で失敗するため（M4 で確認）。
+  MEASURE が参照する列はプロパティとして足すので、その列名もここで調べる。通常のプロパティどうし（`category` など）は同じ名前でよい
+
 ## 変換ルール
 
 | MetricFlow | Property Graph |
 |---|---|
-| semantic model | ノードテーブル。エイリアスとラベルは semantic model 名 |
+| semantic model | ノードテーブル。エイリアスとラベルは semantic model 名（`config.meta.gen_graph.label` で上書きできる） |
 | primary entity（なければ最初の unique entity） | ノードの `KEY`。expr は列名であること |
 | entity・dimension | `PROPERTIES (...)` に並べる。dimension の expr が名前と違えば `<expr> AS <name>`。description は `OPTIONS(description=...)` |
-| A の foreign entity が B の KEY の entity と同じ名前 | 多対一のエッジ A → B。A のテーブルをそのまま使い、`KEY (A の KEY)`、`SOURCE KEY (A の KEY) REFERENCES A`、`DESTINATION KEY (外部キー) REFERENCES B`、`NO PROPERTIES` |
-| simple 指標 | 持ち主のノードに `MEASURE(<集計>) AS <指標名>` |
+| A の foreign entity が B の KEY の entity と同じ名前 | 多対一のエッジ A → B（エイリアスは `<A のラベル>_to_<B のラベル>`）。A のテーブルをそのまま使い、`KEY (A の KEY)`、`SOURCE KEY (A の KEY) REFERENCES A`、`DESTINATION KEY (外部キー) REFERENCES B`、`NO PROPERTIES` |
+| simple 指標 | 持ち主のノードに `MEASURE(<集計>) AS <指標名>`（`config.meta.gen_graph.measure_name` で上書きできる） |
 | ratio / derived / cumulative / conversion | 生成しない（MetricFlow に残す）。レポートに出す |
 
 集計の対応:
@@ -107,7 +157,8 @@ C1 のスター（`dbt/models/marts/c1_star/`）の semantic model から生成�
 - 根が2つのグラフで `start_node` を省くとエラーになる（`The graph has multiple root node tables (2), but no start_node was provided`）
 - 2つの根から同じノード（`fct_orders`・`dim_product`）に届くのは問題ない。1つの根から2通りで届くときも失敗はせず、列名が `<エッジ名>_<ノード>_<プロパティ>` に分かれる
 - プロパティ名はグラフ全体で見られる。別のノードでも、MEASURE と通常のプロパティに同じ名前を付けると `CREATE PROPERTY GRAPH` が失敗する（`Property 'order_line_count' is defined as MEASURE, but there are other declarations with the same name`）。
-  このスクリプトはまだ検出しない。通常のプロパティどうし（`category` など）は同じ名前でよい
+  このスクリプトは生成前にエラーにする（上の「ラベルと MEASURE 名の上書き」）。通常のプロパティどうし（`category` など）は同じ名前でよい
+- ラベル・MEASURE 名を上書きした `c4_graph`（M8）も `dbt build` で通り、`c1_graph` と同じ `GRAPH_EXPAND` の列名で正解と一致した
 - エッジのないノード（`fct_category_device_activity`）も根になり、`start_node` で指定して `GRAPH_EXPAND` できる。根でないノード（`dim_product_version`）も `start_node` にできる
 
 ## 未確認

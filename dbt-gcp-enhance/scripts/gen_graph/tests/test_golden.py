@@ -1,12 +1,14 @@
 """Golden-file tests. Regenerate with: UPDATE_GOLDEN=1 uv run pytest"""
 
+import copy
+import json
 import os
 from pathlib import Path
 
 import pytest
 
 from gen_graph.graph import build_graph
-from gen_graph.manifest import load_manifest
+from gen_graph.manifest import GenGraphError, load_manifest, parse_manifest
 from gen_graph.render import render_report, render_sql
 
 HERE = Path(__file__).parent
@@ -59,3 +61,45 @@ def test_skipped_metrics_are_reported(fixture):
         "points_balance (simple): non_additive_dimension 付き",
     ]:
         assert line in report
+
+
+def prefixed_copy(raw: dict, prefix: str) -> dict:
+    """C4 と同じ作り方: semantic model・entity・指標の名前に prefix を付け、
+    config.meta.gen_graph の label / measure_name で Graph の名前を元に戻す（ref は prefix 付きのモデル）。"""
+    out = copy.deepcopy(raw)
+    for sm in out["semantic_models"]:
+        name = sm["name"]
+        sm["name"] = prefix + name
+        sm["config"] = {"meta": {"gen_graph": {"ref": prefix + name, "label": name}}}
+        for ent in sm["entities"]:
+            ent["expr"] = ent.get("expr") or ent["name"]
+            ent["name"] = prefix + ent["name"]
+    for m in out["metrics"]:
+        m["config"] = {"meta": {"gen_graph": {"measure_name": m["name"]}}}
+        m["name"] = prefix + m["name"]
+        agg = m["type_params"].get("metric_aggregation_params")
+        if agg:
+            agg["semantic_model"] = prefix + agg["semantic_model"]
+    return out
+
+
+def test_label_and_measure_name_overrides_reproduce_the_original_graph():
+    raw = json.loads((FIXTURES / "star_fusion.json").read_text(encoding="utf-8"))
+    c4 = prefixed_copy(raw, "c4_")
+    sql = render_sql(build_graph(parse_manifest(c4), "c1_graph"))
+    expected = (GOLDEN / "c1_graph.sql").read_text(encoding="utf-8")
+    for sm in raw["semantic_models"]:
+        expected = expected.replace(f"ref('{sm['name']}')", f"ref('c4_{sm['name']}')")
+    assert sql == expected
+
+
+def test_original_and_overridden_models_in_one_manifest_need_include():
+    raw = json.loads((FIXTURES / "star_fusion.json").read_text(encoding="utf-8"))
+    c4 = prefixed_copy(raw, "c4_")
+    both = parse_manifest(
+        {"semantic_models": raw["semantic_models"] + c4["semantic_models"], "metrics": raw["metrics"] + c4["metrics"]}
+    )
+    with pytest.raises(GenGraphError, match="ノードのラベルが重複する"):
+        build_graph(both, "c1_graph")
+    c1_only = [sm["name"] for sm in raw["semantic_models"]]
+    assert render_sql(build_graph(both, "c1_graph", c1_only)) == (GOLDEN / "c1_graph.sql").read_text(encoding="utf-8")

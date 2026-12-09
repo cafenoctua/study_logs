@@ -1,0 +1,67 @@
+# 構成（C0〜C4）ごとに数えるファイルの対応表。count_models.py が読む
+#
+# - パスは dbt/ からの相対の glob（** は再帰）。exclude に当たるファイルは数えない
+# - models: dbt のモデル（.sql）。中身に materialized='property_graph' があるものは Graph として別に数える
+# - snapshots: snapshot（.yml）。モデル数に入れ、行数は YAML に入れる
+# - yaml: properties の YAML。yaml_semantic で semantic model まわりの行の扱いを決める
+#     "include" = 全部数える / "exclude" = semantic model まわりの行を除く（C0 のように、同じ YAML を semantic model なしで使う構成）
+# - analyses: 問いを解く SQL（構成の作る量には入れず、別の列に出す）
+# - semantic_datasets: semantic_manifest.json の semantic model のうち、node_relation のデータセットがここにあるものを数える。
+#     指標は、参照する semantic model がすべてこの構成のものなら数える
+# - depends_on: この構成が下に敷いている構成。「依存を含む」の列で、その構成のファイルを足す（重複は1回。analyses は足さない）
+#
+# まだない構成（C2・C3）は、作ったときにここへ足す
+
+semantic_manifest = "target/semantic_manifest.json"
+
+[shared]
+name = "共有"
+description = "staging（C0〜C4 が共有する内部層。各構成の数には入れない）"
+models = ["models/staging/**/*.sql"]
+yaml = ["models/staging/**/*.yml"]
+yaml_semantic = "include"
+# フェーズ B（phase_b: true のときだけ有効）
+exclude = ["models/staging/crm/*"]
+
+[[configurations]]
+name = "C0"
+description = "素のスター（c1_star。semantic model・Graph なし）"
+models = ["models/marts/c1_star/*.sql"]
+snapshots = ["snapshots/*.yml"]
+yaml = ["models/marts/c1_star/*.yml"]
+yaml_semantic = "exclude"
+analyses = ["analyses/c0/*.sql"]
+semantic_datasets = []
+# フェーズ B（M10）で足す。今は無効
+exclude = ["models/marts/c1_star/dim_member.sql"]
+
+[[configurations]]
+name = "C1"
+description = "C0 のスター + semantic model + 生成した Graph（c1_graph）"
+models = ["models/marts/c1_star/*.sql", "models/marts/c1_star/graph/*.sql"]
+snapshots = ["snapshots/*.yml"]
+yaml = ["models/marts/c1_star/*.yml"]
+yaml_semantic = "include"
+analyses = ["analyses/c1/*.sql"]
+semantic_datasets = ["c1_star"]
+exclude = ["models/marts/c1_star/dim_member.sql"]
+
+# [[configurations]]
+# name = "C2"
+# description = "Raw Vault + 履歴 view + Graph（c2_graph）"
+# models = ["models/raw_vault/**/*.sql", "models/c2_graph/**/*.sql"]
+# ...
+
+# [[configurations]]
+# name = "C3"
+# ...
+
+[[configurations]]
+name = "C4"
+description = "選択的 Vault（c4_mart）。フェーズ A は C0 のスターの写し + semantic model + 生成した Graph（c4_graph）"
+models = ["models/marts/c4_mart/*.sql", "models/marts/c4_mart/graph/*.sql"]
+yaml = ["models/marts/c4_mart/*.yml"]
+yaml_semantic = "include"
+analyses = ["analyses/c4/*.sql"]
+semantic_datasets = ["c4_mart"]
+depends_on = ["C0"]

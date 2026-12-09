@@ -7,6 +7,10 @@ Rules (see README for the reasoning):
   defined on A's own table: SOURCE KEY (A key) REFERENCES A, DESTINATION KEY (fk) REFERENCES B
 * simple metric with a supported agg -> MEASURE(<AGG>(expr)) AS <metric name> on the owning node
 * ratio / derived / cumulative / conversion -> not generated, listed in the report
+* node alias / label = semantic model ``config.meta.gen_graph.label`` (default: the semantic model name);
+  MEASURE name = metric ``config.meta.gen_graph.measure_name`` (default: the metric name).
+  Edges and REFERENCES use the labels. Duplicate labels, duplicate MEASURE names and a MEASURE sharing
+  its name with a regular property anywhere in the graph are errors (CREATE PROPERTY GRAPH rejects the last).
 """
 
 from __future__ import annotations
@@ -47,17 +51,19 @@ class Property:
 
 @dataclass(frozen=True)
 class MeasureProperty:
-    name: str
+    name: str  # MEASURE name in the graph
     sql: str  # the aggregate inside MEASURE(...)
     description: str | None
     metric_type_source: str
+    metric_name: str = ""  # the MetricFlow metric it came from (differs from name when overridden)
 
 
 @dataclass
 class Node:
-    alias: str
+    alias: str  # alias and label in the graph
     ref_name: str
     key: str
+    semantic_model: str = ""  # the semantic model it came from (differs from alias when overridden)
     properties: list[Property] = field(default_factory=list)
     measures: list[MeasureProperty] = field(default_factory=list)
 
@@ -208,13 +214,21 @@ def build_graph(
     else:
         selected = dict(all_models)
 
-    # 1. nodes
+    # 1. nodes (keyed by semantic model name; Node.alias is the label)
     nodes: dict[str, Node] = {}
     key_entity_name: dict[str, str] = {}
+    label_owner: dict[str, str] = {}
     for name in sorted(selected):
         model = selected[name]
-        if not is_identifier(model.name):
-            raise GenGraphError(f"semantic model 名がエイリアスに使えない: {model.name}")
+        if not is_identifier(model.label):
+            what = "config.meta.gen_graph.label" if model.label != model.name else "semantic model 名"
+            raise GenGraphError(f"{model.name}: {what}がエイリアスに使えない: {model.label}")
+        if model.label in label_owner:
+            raise GenGraphError(
+                f"ノードのラベルが重複する: '{model.label}'（semantic model {label_owner[model.label]} と {model.name}）。"
+                f"--include-semantic-models で対象を絞るか、config.meta.gen_graph.label を変える"
+            )
+        label_owner[model.label] = model.name
         key = _key_entity(model, report)
         if key is None:
             report.skipped_models.append(f"{model.name}: primary / unique entity がないのでノードにできない")
@@ -226,7 +240,9 @@ def build_graph(
             continue
         if model.ref_source != "node_relation.alias":
             report.notes.append(f"{model.name}: ref('{model.ref_name}') は {model.ref_source} から決めた")
-        node = Node(alias=model.name, ref_name=model.ref_name, key=key.expr)
+        if model.label != model.name:
+            report.notes.append(f"{model.name}: ラベルは meta.gen_graph.label から決めた（{model.label}）")
+        node = Node(alias=model.label, ref_name=model.ref_name, key=key.expr, semantic_model=model.name)
         for ent in model.entities:
             if is_identifier(ent.expr):
                 prop = Property(name=ent.expr, sql=ent.expr, description=ent.description)
@@ -246,10 +262,11 @@ def build_graph(
         _place_metric(metric, nodes, all_models, report)
     for node in nodes.values():
         _expose_measure_columns(node, report)
+    _check_property_names(nodes)
 
-    # 3. edges
+    # 3. edges (aliases and REFERENCES use the node labels)
     edges: list[Edge] = []
-    aliases = set(nodes)
+    aliases = {n.alias for n in nodes.values()}
     for name in sorted(nodes):
         model = selected[name]
         node = nodes[name]
@@ -274,7 +291,7 @@ def build_graph(
                     f"{name}.{ent.name}: 同じ entity を KEY に持つノードが複数ある（{', '.join(targets)}）。すべてにエッジを張った"
                 )
             for target in targets:
-                alias = f"{name}_to_{target}"
+                alias = f"{node.alias}_to_{nodes[target].alias}"
                 if alias in aliases:
                     raise GenGraphError(f"エッジのエイリアスが重複する: {alias}")
                 aliases.add(alias)
@@ -283,9 +300,9 @@ def build_graph(
                         alias=alias,
                         ref_name=node.ref_name,
                         key=node.key,
-                        source_alias=name,
+                        source_alias=node.alias,
                         source_key=node.key,
-                        destination_alias=target,
+                        destination_alias=nodes[target].alias,
                         destination_column=ent.expr,
                         destination_key=nodes[target].key,
                         entity=ent.name,
@@ -296,7 +313,7 @@ def build_graph(
         raise GenGraphError("ノードが1つもできなかった")
 
     # 4. roots (in-degree 0) for GRAPH_EXPAND
-    indegree = {n: 0 for n in nodes}
+    indegree = {n.alias: 0 for n in nodes.values()}
     for e in edges:
         indegree[e.destination_alias] += 1
     report.roots = sorted(n for n, d in indegree.items() if d == 0)
@@ -306,7 +323,7 @@ def build_graph(
         )
     _warn_multiple_paths(report.roots, edges, report)
 
-    report.nodes = [nodes[n] for n in sorted(nodes)]
+    report.nodes = sorted(nodes.values(), key=lambda n: n.alias)
     report.edges = edges
     return PropertyGraph(name=graph_name, nodes=report.nodes, edges=edges, report=report)
 
@@ -376,11 +393,39 @@ def _place_metric(metric: Metric, nodes: dict[str, Node], all_models: dict[str, 
     if s.join_to_timespine or s.fill_nulls_with is not None:
         report.notes.append(f"{metric.name}: join_to_timespine / fill_nulls_with は Measures では無視される")
 
-    if any(p.name == metric.name for p in node.properties) or any(m.name == metric.name for m in node.measures):
-        raise GenGraphError(f"{node.alias}: 指標名 '{metric.name}' が entity / dimension のプロパティ名とぶつかる")
+    if not is_identifier(metric.measure_name):
+        raise GenGraphError(f"{metric.name}: config.meta.gen_graph.measure_name が識別子ではない: {metric.measure_name}")
+    if metric.measure_name != metric.name:
+        report.notes.append(f"{metric.name}: MEASURE 名は meta.gen_graph.measure_name から決めた（{metric.measure_name}）")
     node.measures.append(
-        MeasureProperty(name=metric.name, sql=agg_sql, description=metric.description, metric_type_source=s.source)
+        MeasureProperty(
+            name=metric.measure_name,
+            sql=agg_sql,
+            description=metric.description,
+            metric_type_source=s.source,
+            metric_name=metric.name,
+        )
     )
+
+
+def _check_property_names(nodes: dict[str, Node]) -> None:
+    """Property names are graph-wide in BigQuery: a MEASURE may not share its name with any other
+    declaration, on any label (CREATE PROPERTY GRAPH fails with "Property '<name>' is defined as MEASURE,
+    but there are other declarations with the same name"). Regular properties may repeat across labels."""
+    measure_owner: dict[str, str] = {}
+    for node in sorted(nodes.values(), key=lambda n: n.alias):
+        for m in node.measures:
+            where = f"{node.alias}（指標 {m.metric_name or m.name}）"
+            if m.name in measure_owner:
+                raise GenGraphError(f"MEASURE 名 '{m.name}' が重複する: {measure_owner[m.name]} と {where}")
+            measure_owner[m.name] = where
+    for node in sorted(nodes.values(), key=lambda n: n.alias):
+        for p in node.properties:
+            if p.name in measure_owner:
+                raise GenGraphError(
+                    f"プロパティ名 '{p.name}'（{node.alias}）が MEASURE 名（{measure_owner[p.name]}）とぶつかる。"
+                    f"BigQuery では MEASURE と同じ名前のプロパティをグラフのどこにも置けない"
+                )
 
 
 def _expose_measure_columns(node: Node, report: Report) -> None:

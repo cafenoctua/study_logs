@@ -55,6 +55,11 @@ class SemanticModel:
     entities: tuple[Entity, ...]
     dimensions: tuple[Dimension, ...]
     measures: dict[str, Measure] = field(default_factory=dict)
+    label: str = ""  # node table alias / label in the graph (config.meta.gen_graph.label or the name)
+
+    def __post_init__(self) -> None:
+        if not self.label:
+            object.__setattr__(self, "label", self.name)
 
 
 @dataclass(frozen=True)
@@ -79,6 +84,11 @@ class Metric:
     is_private: bool
     simple: SimpleAgg | None  # only for type == simple and when resolvable
     unresolved_reason: str | None = None  # simple metric whose aggregation could not be resolved
+    measure_name: str = ""  # MEASURE name in the graph (config.meta.gen_graph.measure_name or the name)
+
+    def __post_init__(self) -> None:
+        if not self.measure_name:
+            object.__setattr__(self, "measure_name", self.name)
 
 
 @dataclass(frozen=True)
@@ -131,6 +141,23 @@ def _meta(obj: dict[str, Any]) -> dict[str, Any]:
     return meta if isinstance(meta, dict) else {}
 
 
+def _gen_graph_meta(obj: dict[str, Any]) -> dict[str, Any]:
+    gen_meta = _meta(obj).get("gen_graph") or {}
+    if not isinstance(gen_meta, dict):
+        raise GenGraphError(f"{obj.get('name')}: config.meta.gen_graph は mapping にする")
+    return gen_meta
+
+
+def _override(obj: dict[str, Any], key: str) -> str | None:
+    """``config.meta.gen_graph.<key>`` as a string, or None when it is not set."""
+    value = _gen_graph_meta(obj).get(key)
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str):
+        raise GenGraphError(f"{obj.get('name')}: config.meta.gen_graph.{key} は文字列にする（{value!r}）")
+    return value
+
+
 def resolve_ref_name(sm: dict[str, Any]) -> tuple[str, str]:
     """dbt model name to ref() for a semantic model.
 
@@ -138,9 +165,9 @@ def resolve_ref_name(sm: dict[str, Any]) -> tuple[str, str]:
     2. ``node_relation.alias`` (equals the model name unless the model sets the dbt ``alias`` config)
     3. the semantic model name (Fusion names the semantic model after the model by default)
     """
-    gen_meta = _meta(sm).get("gen_graph") or {}
-    if isinstance(gen_meta, dict) and gen_meta.get("ref"):
-        return str(gen_meta["ref"]), "meta.gen_graph.ref"
+    ref = _override(sm, "ref")
+    if ref:
+        return ref, "meta.gen_graph.ref"
     node_relation = sm.get("node_relation") or {}
     if node_relation.get("alias"):
         return str(node_relation["alias"]), "node_relation.alias"
@@ -185,6 +212,7 @@ def _parse_semantic_model(sm: dict[str, Any]) -> SemanticModel:
         entities=entities,
         dimensions=dimensions,
         measures=measures,
+        label=_override(sm, "label") or sm["name"],
     )
 
 
@@ -205,6 +233,7 @@ def _parse_metric(m: dict[str, Any], measure_owner: dict[str, tuple[str, Measure
         type=mtype,
         description=m.get("description") or None,
         is_private=bool(tp.get("is_private")),
+        measure_name=_override(m, "measure_name") or name,
     )
     if mtype != "simple":
         return Metric(simple=None, **base)
