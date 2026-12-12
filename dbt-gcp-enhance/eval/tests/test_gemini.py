@@ -82,8 +82,15 @@ class FakeAgentClient:
         return agent
 
 
+TERMS = [
+    {"display_name": "テスト注文", "description": "実際の購入ではない注文。集計に含めない。"},
+    {"display_name": "売上", "description": "キャンセルを除いた明細金額の合計。"},
+]
+
+
 class FakeKcChecker:
-    def __init__(self, entries=0, glossary=False):
+    def __init__(self, entries=0, glossary=False, terms=None):
+        self.terms = list(terms if terms is not None else (TERMS if glossary else []))
         self.state = KcState(
             dbt_entry_group="projects/test-proj/locations/us/entryGroups/dbt-metadata-ingestion",
             dbt_entry_count=entries,
@@ -95,6 +102,9 @@ class FakeKcChecker:
     def observe(self):
         self.calls += 1
         return self.state
+
+    def glossary_terms(self):
+        return list(self.terms)
 
 
 KC_EMPTY = dict(entries=0, glossary=False)
@@ -178,7 +188,7 @@ def test_t1_keeps_point_in_time_category():
 def test_repo_harness_loads_with_all_public_layers(tmp_path):
     h = load_harness()
     assert set(h.configs) == {"C0", "C1", "C2", "C3", "C4"}
-    assert h.stages == ("kc_off", "kc_on")
+    assert h.stages == ("kc_off", "kc_on", "kc_import")
     assert h.location == "global" and h.trials == 3 and h.agent_id_prefix == "dbt-gcp"
     kc = h.knowledge_catalog
     assert (kc.dbt_entry_group.location, kc.dbt_entry_group.id) == ("us", "dbt-metadata-ingestion")
@@ -472,3 +482,64 @@ def test_cli_gemini_run_with_fakes(tmp_path, capsys):
     # KC の状態が合わなければ止める（終了コード 2・日本語のメッセージ）
     assert cli.main(argv, kc_factory=lambda args, _: FakeKcChecker(**KC_FULL), **factories) == 2
     assert "段階 kc_off を流せない" in capsys.readouterr().err
+
+
+# --- kc_import（用語集をエージェントに写す） ----------------------------------------------
+
+
+def test_kc_import_uses_separate_agent_with_glossary_terms(tmp_path):
+    h = load_harness(write_harness(tmp_path))
+    agent = build_agent(h, "C1", "test-proj", "kc_import", TERMS)
+    assert agent.name.endswith("/dataAgents/dbt-gcp-c1-kci")
+    ctx = agent.data_analytics_agent.published_context
+    assert [(t.display_name, t.description) for t in ctx.glossary_terms] == [(t["display_name"], t["description"]) for t in TERMS]
+    # 用語集のほかは kc_off / kc_on のエージェントと同じ
+    base = build_agent(h, "C1", "test-proj").data_analytics_agent.published_context
+    assert list(base.glossary_terms) == []
+    assert base.datasource_references == ctx.datasource_references and base.system_instruction == ctx.system_instruction
+    # kc_off / kc_on では用語を渡しても写さない
+    assert list(build_agent(h, "C1", "test-proj", "kc_on", TERMS).data_analytics_agent.published_context.glossary_terms) == []
+    with pytest.raises(ValueError, match="用語"):
+        build_agent(h, "C1", "test-proj", "kc_import", [])
+
+
+def test_kc_import_sync_and_run(tmp_path):
+    h = load_harness(write_harness(tmp_path))
+    agents = synced_agents(h)
+    assert sync_agents(h, agents, "test-proj", configs=["C1"], stage="kc_import", glossary_terms=TERMS, log=lambda *_: None) == {
+        "C1": "created"
+    }
+    # 既存のエージェント（kc_off / kc_on 用）は触らない
+    assert verify_agent(h, agents, "C1", "test-proj").endswith("/dataAgents/dbt-gcp-c1")
+    wh = FakeWarehouse("test-proj").serve_attempts()
+    wh.on("truth.truth_t1", T1_COLS, T1_ROWS).on("fct_order_lines", T1_COLS, T1_ROWS)
+    chat = FakeChatClient({"2021年1月": gemini_messages(GOOD_SQL)})
+    summary = run(h, "kc_import", chat, agents, FakeKcChecker(**KC_FULL), wh, tmp_path, configs=["C1"], trials=1, run_id="ri")
+    assert [r["attempt_key"] for r in summary.scored] == ["C1/T1/gemini/kc_import/1"]
+    assert chat.requests[0].data_agent_context.data_agent.endswith("/dataAgents/dbt-gcp-c1-kci")
+    raw = json.loads((tmp_path / "out" / "ri" / "C1" / "T1" / "kc_import_1.json").read_text(encoding="utf-8"))
+    assert raw["data_agent"].endswith("/dataAgents/dbt-gcp-c1-kci")
+
+    # Knowledge Catalog の用語が変わったら、エージェントを揃え直すまで流さない
+    changed = FakeKcChecker(**KC_FULL, terms=TERMS + [{"display_name": "CVR", "description": "閲覧者のうち購入者の割合。"}])
+    with pytest.raises(AgentMismatch, match="agents-sync --stage kc_import"):
+        run(h, "kc_import", chat, agents, changed, wh, tmp_path, configs=["C1"], trials=1)
+    # 用語集が空なら止める
+    with pytest.raises(ValueError, match="用語がない"):
+        run(h, "kc_import", chat, agents, FakeKcChecker(**KC_FULL, terms=[]), wh, tmp_path, configs=["C1"], trials=1)
+    # KC がない状態では kc_import も流さない
+    with pytest.raises(KcStateMismatch):
+        run(h, "kc_import", chat, agents, FakeKcChecker(**KC_EMPTY), wh, tmp_path, configs=["C1"], trials=1)
+
+
+def test_cli_agents_sync_kc_import(tmp_path, capsys):
+    client = FakeAgentClient()
+    code = cli.main(
+        ["agents-sync", "--project", "test-proj", "--harness", str(write_harness(tmp_path)), "--stage", "kc_import"],
+        warehouse_factory=_no_cloud, agent_client_factory=lambda args, h: client,
+        kc_factory=lambda args, h: FakeKcChecker(**KC_FULL),
+    )
+    assert code == 0
+    assert sorted(n.rsplit("/", 1)[1] for n in client.agents) == ["dbt-gcp-c0-kci", "dbt-gcp-c1-kci"]
+    out = capsys.readouterr().out
+    assert "用語を 2 件読みました" in out and "C1: created" in out

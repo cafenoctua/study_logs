@@ -5,6 +5,7 @@
 
 - kc_off: dbt の entry group にエントリがない（entry group がなくてもよい）、かつ業務用語集がない
 - kc_on:  dbt の entry group にエントリがある、かつ業務用語集がある
+- kc_import: kc_on と同じ状態。加えて、業務用語集の用語をエージェントの glossary_terms に写す（gemini.py）
 
 entry group と業務用語集の ID・ロケーションは harness.yaml の knowledge_catalog で決める（Terraform と揃える）。
 """
@@ -64,6 +65,10 @@ class KcChecker(Protocol):
         """Knowledge Catalog の今の状態を返す。読めないときは例外。"""
         ...
 
+    def glossary_terms(self) -> list[dict[str, str]]:
+        """業務用語集の用語（display_name・description）を display_name の順で返す。用語集がなければ空。"""
+        ...
+
 
 class KcStateMismatch(RuntimeError):
     """Knowledge Catalog の状態が段階と合わない。"""
@@ -90,7 +95,7 @@ def require_stage_state(stage: str, populated: bool, state: KcState) -> None:
     if not problems:
         return
     if populated:
-        hint = "kc_on は、業務用語集と dbt のメタデータの取り込みを作ってから流してください。"
+        hint = f"{stage} は、業務用語集と dbt のメタデータの取り込みを作ってから流してください。"
     else:
         hint = (
             "kc_off は、業務用語集と dbt のメタデータの取り込みを作る前に流します。"
@@ -142,6 +147,23 @@ class DataplexKcChecker:
             token = page.get("nextPageToken")
             if not token:
                 return n
+
+    def glossary_terms(self) -> list[dict[str, str]]:
+        """GET {glossary}/terms。BigQuery の画面の「Knowledge Catalog の用語集を取り込む」と同じく、用語名と説明だけを使う。"""
+        glossary = self.settings.glossary.name(self.project, "glossaries")
+        terms, token = [], None
+        while True:
+            params = {"pageSize": 1000}
+            if token:
+                params["pageToken"] = token
+            page = self._get(f"{glossary}/terms", params)
+            if page is None:
+                return []
+            for t in page.get("terms") or []:
+                terms.append({"display_name": t.get("displayName", ""), "description": (t.get("description") or "").strip()})
+            token = page.get("nextPageToken")
+            if not token:
+                return sorted(terms, key=lambda t: t["display_name"])
 
     def observe(self) -> KcState:
         import datetime as dt

@@ -16,7 +16,7 @@ from .sql_metrics import measure
 from .warehouse import QueryError, Warehouse
 
 ANSWERERS = ("human", "mf", "gemini")
-GEMINI_STAGES = ("kc_off", "kc_on")
+GEMINI_STAGES = ("kc_off", "kc_on", "kc_import")
 STAGES = (*GEMINI_STAGES, "n/a")
 ATTEMPTS_TABLE = "eval.attempts"
 DDL_DIR = Path(__file__).resolve().parents[2] / "ddl"

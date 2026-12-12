@@ -2,8 +2,13 @@
 
 - 構成ごとにデータエージェントを1つ作る（`agents-sync`）。中身は公開層（Mart と Graph。C2 は Graph と履歴 view）と
   system instruction だけ。業務用語集・業務の定義・例のクエリは入れない
-- 段階は KC なし（kc_off）/ KC あり（kc_on）。リクエストでは切り替えられないので、流す順番で分ける:
+- 段階は KC なし（kc_off）/ KC あり（kc_on）/ KC あり + 用語集の取り込み（kc_import）。
+  リクエストでは切り替えられないので、流す順番で分ける:
   Knowledge Catalog が空のうちに kc_off を全部流し、業務用語集と dbt の取り込みを作ってから kc_on を流す
+- kc_on では、列に紐づけた用語を API のデータエージェントが読んだ形跡がなかった（cafenoctua/notes#137）。
+  kc_import は、BigQuery の画面の「Knowledge Catalog の用語集を取り込む」と同じことを API で行う:
+  agents-sync --stage kc_import が用語集の用語（名前と説明）を読み、別のエージェント（ID の末尾 -kci）の
+  glossary_terms に写す。定義の置き場は Knowledge Catalog だけのまま（写すのはエージェントを作るときだけ）
   段階を流す前に Knowledge Catalog の状態を確かめ、合わなければ止める（knowledge_catalog.py）
 - 問いは specs/prompts_ja.yaml の text_user（業務の定義を含まない文）と結果の列だけを渡す
 - 応答の DataMessage.generated_sql を U1 の採点に渡す
@@ -31,7 +36,9 @@ DEFAULT_PROMPTS_PATH = EVAL_DIR / "specs" / "prompts_ja.yaml"
 DEFAULT_OUT_DIR = EVAL_DIR / "out"
 
 # 段階 → Knowledge Catalog に dbt の意味（業務用語集 + dbt のメタデータ）が入っているべきか
-STAGES = {"kc_off": False, "kc_on": True}
+STAGES = {"kc_off": False, "kc_on": True, "kc_import": True}
+# 段階 → Knowledge Catalog の用語集をエージェントの glossary_terms に取り込むか（別のエージェントを使う）
+GLOSSARY_IMPORT_STAGES = {"kc_import": "kci"}
 
 
 # --- 設定 -----------------------------------------------------------------------
@@ -135,21 +142,29 @@ def _split_ref(ref: str, project: str) -> tuple[str, str, str]:
     raise ValueError(f"`dataset.name` か `project.dataset.name` で書く: {ref}")
 
 
-def agent_id(harness: HarnessConfig, config: str) -> str:
-    """データエージェントの ID（決まった値。例: dbt-gcp-c0）。"""
-    return f"{harness.agent_id_prefix}-{config.lower()}"
+def agent_id(harness: HarnessConfig, config: str, stage: str | None = None) -> str:
+    """データエージェントの ID（決まった値。例: dbt-gcp-c0。用語集を取り込む段階は dbt-gcp-c0-kci）。"""
+    suffix = GLOSSARY_IMPORT_STAGES.get((stage or "").lower())
+    return f"{harness.agent_id_prefix}-{config.lower()}" + (f"-{suffix}" if suffix else "")
 
 
 def parent_of(harness: HarnessConfig, project: str) -> str:
     return f"projects/{project}/locations/{harness.location}"
 
 
-def agent_name(harness: HarnessConfig, config: str, project: str) -> str:
-    return f"{parent_of(harness, project)}/dataAgents/{agent_id(harness, config)}"
+def agent_name(harness: HarnessConfig, config: str, project: str, stage: str | None = None) -> str:
+    return f"{parent_of(harness, project)}/dataAgents/{agent_id(harness, config, stage)}"
 
 
-def build_agent_context(harness: HarnessConfig, config: str, project: str):
-    """エージェントの context。公開層と system instruction だけ（用語集・例のクエリ・検索範囲は入れない）。"""
+def imports_glossary(stage: str | None) -> bool:
+    return (stage or "").lower() in GLOSSARY_IMPORT_STAGES
+
+
+def build_agent_context(harness: HarnessConfig, config: str, project: str, glossary_terms=None):
+    """エージェントの context。公開層と system instruction だけ（例のクエリ・検索範囲は入れない）。
+
+    glossary_terms（Knowledge Catalog の用語集から読んだ用語）を渡したときだけ、用語を写す（kc_import）。
+    """
     from google.cloud import geminidataanalytics as gda
 
     ctx_cfg = harness.configs.get(config)
@@ -173,19 +188,27 @@ def build_agent_context(harness: HarnessConfig, config: str, project: str):
     ctx.datasource_references.bq.property_graph_references = graph_refs
     if harness.max_billed_bytes:
         ctx.options.datasource.big_query_max_billed_bytes = int(harness.max_billed_bytes)
+    if glossary_terms:
+        ctx.glossary_terms = [
+            gda.GlossaryTerm(display_name=t["display_name"], description=t["description"]) for t in glossary_terms
+        ]
     return ctx
 
 
-def build_agent(harness: HarnessConfig, config: str, project: str):
+def build_agent(harness: HarnessConfig, config: str, project: str, stage: str | None = None, glossary_terms=None):
     """構成のデータエージェント。staging と published に同じ context を入れる（chat は published を使う）。"""
     from google.cloud import geminidataanalytics as gda
 
-    ctx = build_agent_context(harness, config, project)
+    importing = imports_glossary(stage)
+    if importing and not glossary_terms:
+        raise ValueError(f"段階 {stage} は Knowledge Catalog の用語集の用語を写すが、用語が読めていない（用語集がない？）")
+    ctx = build_agent_context(harness, config, project, glossary_terms if importing else None)
     agent = gda.DataAgent(
-        name=agent_name(harness, config, project),
-        display_name=f"dbt-gcp-enhance {config}",
-        description=f"dbt-gcp-enhance の検証用（構成 {config} の公開層だけ）",
-        labels={"app": "dbt-gcp-eval", "config": config.lower()},
+        name=agent_name(harness, config, project, stage),
+        display_name=f"dbt-gcp-enhance {config}" + ("（用語集を取り込み）" if importing else ""),
+        description=f"dbt-gcp-enhance の検証用（構成 {config} の公開層だけ"
+        + ("。Knowledge Catalog の業務用語集を取り込む）" if importing else "）"),
+        labels={"app": "dbt-gcp-eval", "config": config.lower()} | ({"stage": stage.lower()} if importing else {}),
     )
     agent.data_analytics_agent.staging_context = ctx
     agent.data_analytics_agent.published_context = ctx
@@ -220,8 +243,9 @@ def context_summary(ctx) -> dict[str, Any]:
             f"{g['project_id']}.{g['dataset_id']}.{g['property_graph_id']}" for g in bq.get("property_graph_references") or []
         ),
         "max_billed_bytes": int(max_bytes) if max_bytes else None,
+        # 用語集（kc_import だけ。Knowledge Catalog から写したものと一致すること）
+        "glossary_terms": sorted([t.get("display_name", ""), t.get("description", "")] for t in d.get("glossary_terms") or []),
         # 入っていてはいけないもの（業務の定義を足すもの、公開層の外へ広げるもの）
-        "glossary_terms": len(d.get("glossary_terms") or []),
         "example_queries": len(d.get("example_queries") or []),
         "search_scope": bool(scope.get("include_project_ids") or scope.get("include_dataset_references")),
         "other_datasources": bool(refs.get("looker") or refs.get("studio")),
@@ -273,8 +297,13 @@ class GeminiAgentClient:
         )
 
 
-def sync_agents(harness: HarnessConfig, client: AgentClient, project: str, configs=None, log=print) -> dict[str, str]:
-    """構成ごとのデータエージェントを作る・直す（何度流してもよい）。構成 → created / updated / unchanged / skipped。"""
+def sync_agents(
+    harness: HarnessConfig, client: AgentClient, project: str, configs=None, log=print, stage: str | None = None, glossary_terms=None
+) -> dict[str, str]:
+    """構成ごとのデータエージェントを作る・直す（何度流してもよい）。構成 → created / updated / unchanged / skipped。
+
+    stage が kc_import のときは、用語集を写した別のエージェント（ID の末尾 -kci）を揃える。
+    """
     result = {}
     for config in [c.upper() for c in (configs or harness.configs)]:
         if config not in harness.configs:
@@ -285,17 +314,17 @@ def sync_agents(harness: HarnessConfig, client: AgentClient, project: str, confi
             result[config] = "skipped"
             log(f"SKIP {config}: 公開層が未設定")
             continue
-        desired = build_agent(harness, config, project)
-        current = client.get(agent_name(harness, config, project))
+        desired = build_agent(harness, config, project, stage, glossary_terms)
+        current = client.get(agent_name(harness, config, project, stage))
         if current is None:
-            client.create(parent_of(harness, project), agent_id(harness, config), desired)
+            client.create(parent_of(harness, project), agent_id(harness, config, stage), desired)
             result[config] = "created"
         elif [context_summary(c) for c in _contexts(current)] != [context_summary(c) for c in _contexts(desired)]:
             client.update(desired, AGENT_UPDATE_PATHS)
             result[config] = "updated"
         else:
             result[config] = "unchanged"
-        log(f"{result[config]:9} {agent_name(harness, config, project)}")
+        log(f"{result[config]:9} {agent_name(harness, config, project, stage)}")
     return result
 
 
@@ -303,22 +332,25 @@ class AgentMismatch(RuntimeError):
     """データエージェントがない、または中身が harness.yaml と違う。"""
 
 
-def verify_agent(harness: HarnessConfig, client: AgentClient, config: str, project: str) -> str:
+def verify_agent(
+    harness: HarnessConfig, client: AgentClient, config: str, project: str, stage: str | None = None, glossary_terms=None
+) -> str:
     """試行の前に、エージェントの published context が harness.yaml の公開層どおりかを確かめる。
 
     C0 のエージェントに Graph が入っている、用語集が足されている、などの取り違えをここで止める。
     """
-    name = agent_name(harness, config, project)
+    name = agent_name(harness, config, project, stage)
+    sync_cmd = "dbt-gcp-eval agents-sync" + (f" --stage {stage}" if imports_glossary(stage) else "")
     current = client.get(name)
     if current is None:
-        raise AgentMismatch(f"データエージェント {name} がない。先に `dbt-gcp-eval agents-sync` を流してください")
-    want = context_summary(build_agent_context(harness, config, project))
+        raise AgentMismatch(f"データエージェント {name} がない。先に `{sync_cmd}` を流してください")
+    want = context_summary(build_agent_context(harness, config, project, glossary_terms if imports_glossary(stage) else None))
     got = context_summary(_contexts(current)[0])
     if want != got:
         diff = {k: (got.get(k), want[k]) for k in want if got.get(k) != want[k]}
         raise AgentMismatch(
             f"データエージェント {name} の中身が harness.yaml と違う（項目: (今, あるべき) = {diff}）。"
-            "`dbt-gcp-eval agents-sync` で直してから流してください"
+            f"`{sync_cmd}` で直してから流してください"
         )
     return name
 
@@ -326,7 +358,7 @@ def verify_agent(harness: HarnessConfig, client: AgentClient, config: str, proje
 # --- chat のリクエスト ------------------------------------------------------------
 
 
-def build_request(harness: HarnessConfig, config: str, question_id: str, project: str):
+def build_request(harness: HarnessConfig, config: str, question_id: str, project: str, stage: str | None = None):
     """データエージェント（published context）に、問いの文（text_user）と結果の列だけを送るリクエスト。"""
     from google.cloud import geminidataanalytics as gda
 
@@ -334,7 +366,7 @@ def build_request(harness: HarnessConfig, config: str, question_id: str, project
     request = gda.ChatRequest(
         parent=parent_of(harness, project),
         data_agent_context=gda.DataAgentContext(
-            data_agent=agent_name(harness, config, project),
+            data_agent=agent_name(harness, config, project, stage),
             context_version=gda.DataAgentContext.ContextVersion.PUBLISHED,
         ),
         messages=[gda.Message(user_message=gda.UserMessage(text=prompt.render(harness.prompt_template)))],
@@ -475,8 +507,13 @@ def run_stage(
     project = scorer.warehouse.project
     kc = kc_checker.observe()
     require_stage_state(stage, STAGES[stage], kc)
+    terms = None
+    if imports_glossary(stage):
+        terms = kc_checker.glossary_terms()
+        if not terms:
+            raise ValueError(f"段階 {stage} は業務用語集の用語を写すが、用語集 {kc.glossary} に用語がない")
     targets = target_configs(harness, configs)
-    agents = {c: verify_agent(harness, agent_client, c, project) for c in targets}
+    agents = {c: verify_agent(harness, agent_client, c, project, stage, terms) for c in targets}
 
     done = done_attempt_keys(scorer)
     summary = RunSummary(stage=stage, knowledge_catalog=kc)
@@ -488,7 +525,7 @@ def run_stage(
                 if key in done:
                     summary.skipped.append(key)
                     continue
-                request = build_request(harness, config, qid, project)
+                request = build_request(harness, config, qid, project, stage)
                 started = dt.datetime.now(dt.timezone.utc)
                 t0 = time.monotonic()
                 error = None

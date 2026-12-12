@@ -4,8 +4,8 @@
     uv run dbt-gcp-eval score --project P --config C0 --question K1 --answerer human --sql-file answers/human/C0/K1.sql
     uv run dbt-gcp-eval score-human --project P [--config C0 ...] [--question K1 ...]
     uv run dbt-gcp-eval accuracy --project P
-    uv run dbt-gcp-eval agents-sync --project P [--config C1 ...]
-    uv run dbt-gcp-eval gemini-run --project P --stage kc_off|kc_on [--config C1 ...] [--question K1 ...] [--trials 1]
+    uv run dbt-gcp-eval agents-sync --project P [--config C1 ...] [--stage kc_import]
+    uv run dbt-gcp-eval gemini-run --project P --stage kc_off|kc_on|kc_import [--config C1 ...] [--question K1 ...] [--trials 1]
     uv run dbt-gcp-eval gemini-run --project P --dry-run
 """
 
@@ -125,6 +125,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(p_agents)
     p_agents.add_argument("--prompts", type=Path, default=DEFAULT_PROMPTS_PATH, help="問いの文（YAML）")
     p_agents.add_argument("--config", nargs="*", choices=CONFIG_IDS, default=None, help="絞る構成（既定は公開層のある全部）")
+    p_agents.add_argument(
+        "--stage", choices=GEMINI_STAGES, default=None,
+        help="kc_import のときは、Knowledge Catalog の用語集を写した別のエージェント（ID の末尾 -kci）を揃える。ほかの段階は同じエージェント",
+    )
 
     p_gem = sub.add_parser("gemini-run", help="データエージェントで Gemini に解かせて採点する")
     _add_common(p_gem)
@@ -133,7 +137,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_gem.add_argument("--question", nargs="*", type=str.upper, choices=QUESTION_IDS, default=None)
     p_gem.add_argument(
         "--stage", choices=GEMINI_STAGES, default=None,
-        help="流す段階（dry run 以外は必須）。kc_off は Knowledge Catalog を作る前、kc_on は作ったあと",
+        help="流す段階（dry run 以外は必須）。kc_off は Knowledge Catalog を作る前、kc_on は作ったあと、"
+        "kc_import は作ったあと（用語集を写したエージェントで流す）",
     )
     p_gem.add_argument("--trials", type=int, default=None, help="試行の数（既定は harness の trials）")
     p_gem.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="生の応答の保存先（git に入れない）")
@@ -187,7 +192,7 @@ def main(
         print("--project か環境変数 PROJECT_ID を指定してください", file=sys.stderr)
         return 2
     if args.command == "agents-sync":
-        return _agents_sync(args, agent_client_factory)
+        return _agents_sync(args, agent_client_factory, kc_factory)
     if args.command == "gemini-run":
         return _gemini_run(args, warehouse_factory, chat_client_factory, agent_client_factory, kc_factory)
     if args.command == "accuracy":
@@ -271,12 +276,18 @@ def _accuracy(args, warehouse_factory: WarehouseFactory) -> int:
     return 0
 
 
-def _agents_sync(args, agent_client_factory: AgentClientFactory) -> int:
-    from .gemini import load_harness, sync_agents
+def _agents_sync(args, agent_client_factory: AgentClientFactory, kc_factory: KcCheckerFactory) -> int:
+    from .gemini import imports_glossary, load_harness, sync_agents
 
     harness = load_harness(args.harness, args.prompts)
+    terms = None
+    if imports_glossary(args.stage):
+        terms = kc_factory(args, harness).glossary_terms()
+        print(f"Knowledge Catalog の業務用語集から用語を {len(terms)} 件読みました")
     try:
-        result = sync_agents(harness, agent_client_factory(args, harness), args.project, configs=args.config)
+        result = sync_agents(
+            harness, agent_client_factory(args, harness), args.project, configs=args.config, stage=args.stage, glossary_terms=terms
+        )
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 2
@@ -306,7 +317,7 @@ def _gemini_dry_run(args, harness) -> int:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(request_to_dict(req), ensure_ascii=False, indent=2), encoding="utf-8")
             n += 1
-    print(f"{n} 件のリクエストを {out} に書きました（API は呼んでいない。段階によってリクエストは変わらない）")
+    print(f"{n} 件のリクエストを {out} に書きました（API は呼んでいない。kc_off / kc_on のリクエスト。kc_import はエージェントが -kci になるだけ）")
     return 0 if n else 1
 
 
@@ -324,7 +335,7 @@ def _gemini_run(
     if args.dry_run:
         return _gemini_dry_run(args, harness)
     if not args.stage:
-        print("--stage kc_off か --stage kc_on を指定してください（段階ごとに Knowledge Catalog の状態が違うため、1回に1段階）", file=sys.stderr)
+        print("--stage kc_off / kc_on / kc_import を指定してください（段階ごとに Knowledge Catalog の状態が違うため、1回に1段階）", file=sys.stderr)
         return 2
 
     scorer = _scorer(args, warehouse_factory)

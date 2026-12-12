@@ -43,7 +43,7 @@ uv run dbt-gcp-eval accuracy --project <PROJECT_ID>
 
 - `PROJECT_ID` を環境変数に入れておけば `--project` は省ける
 - SQL の中の `${PROJECT_ID}` はプロジェクト ID に置き換えて流す（記録する `sql_text` は置き換える前のまま）
-- 段階は Gemini だけ `kc_off`（Knowledge Catalog なし）/ `kc_on`（あり）。人と `mf` は `n/a`
+- 段階は Gemini だけ `kc_off`（Knowledge Catalog なし）/ `kc_on`（あり）/ `kc_import`（あり + 用語集をエージェントに取り込む）。人と `mf` は `n/a`
 
 ### 照合のしかた（`specs/questions.yaml`）
 
@@ -101,7 +101,7 @@ Conversational Analytics API（`geminidataanalytics.googleapis.com`、GA の v1�
 構成ごとにエージェントを1つ作り（ID は `dbt-gcp-c0`〜`dbt-gcp-c4`）、chat は `ChatRequest.data_agent_context`（published context、会話は保存しない）で送る。
 応答の `generated_sql` を上の採点に渡し、`eval.attempts` に `answerer = gemini` で書く。
 
-### 段階: KC なし（`kc_off`）/ KC あり（`kc_on`）
+### 段階: KC なし（`kc_off`）/ KC あり（`kc_on`）/ KC あり + 用語集の取り込み（`kc_import`）
 
 仮説 H5「dbt の意味（業務用語集 + dbt のメタデータ）を Knowledge Catalog に入れると Gemini の正答率が上がる」を見る。
 
@@ -112,14 +112,21 @@ Conversational Analytics API（`geminidataanalytics.googleapis.com`、GA の v1�
   1. 業務用語集と dbt のメタデータの取り込みを作る**前**に、`kc_off` を全部流す
   2. 業務用語集（Terraform）と dbt のメタデータの取り込みを作る
   3. `kc_on` を流す
+  4. `agents-sync --stage kc_import` で用語集を写したエージェントを作り、`kc_import` を流す
+- `kc_import` を足した理由（cafenoctua/notes#137）: `kc_on` で、列に紐づけた用語を API のデータエージェントが読んだ形跡がなかった（正答率 31/75 → 32/75、G2 は用語「平均注文額」の定義どおりに絞らなかった）。
+  v1 の Context には Knowledge Catalog の用語集を参照する項目がなく、あるのはインラインの `glossary_terms` だけ。
+  BigQuery の画面には「Knowledge Catalog の用語集を取り込む」操作があるので、同じことを API で行う
+  - `agents-sync --stage kc_import` が用語集の用語（名前と説明）を読み、別のエージェント `dbt-gcp-<構成>-kci` の `glossary_terms` に写す。全構成に同じ用語を全部写す
+  - 定義の置き場は Knowledge Catalog の用語集だけのまま。写すのはエージェントを揃えるときだけで、`gemini-run` は流す前に、エージェントの用語が用語集と同じかを確かめる
+  - `kc_off` / `kc_on` のエージェント（`dbt-gcp-<構成>`）には用語を入れない
 - `gemini-run` は流す前に Knowledge Catalog の状態を読み、段階と合わなければ1件も流さずに止める（`harness.yaml` の `knowledge_catalog`。Terraform の値と揃える）
   - `kc_off`: dbt の entry group（既定 `us` の `dbt-metadata-ingestion`）にエントリがない、かつ業務用語集（既定 `dbt-gcp-business`）がない
-  - `kc_on`: どちらもある
+  - `kc_on` / `kc_import`: どちらもある
   - 見えた状態は生の応答（`knowledge_catalog`）に残す
 
 ### 取り違えを防ぐしかけ
 
-- エージェントの datasource には、その構成の公開層（`harness.yaml` の `tables` / `property_graphs`）だけを入れる。C0 には Graph を入れない。用語集（`glossary_terms`）・例のクエリ・検索範囲（`search_scope`）は入れない
+- エージェントの datasource には、その構成の公開層（`harness.yaml` の `tables` / `property_graphs`）だけを入れる。C0 には Graph を入れない。用語集（`glossary_terms`。`kc_import` のエージェントだけ、Knowledge Catalog から写す）・例のクエリ・検索範囲（`search_scope`）は入れない
 - `gemini-run` は流す前に各エージェントの published context を読み、`harness.yaml` と違えば止める（`agents-sync` で直す）
 - 段階と Knowledge Catalog の状態が合わなければ止める（上）
 
@@ -136,10 +143,15 @@ uv run dbt-gcp-eval agents-sync --project <PROJECT_ID>
 uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> --stage kc_off
 #   … ここで業務用語集と dbt のメタデータの取り込みを作る …
 uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> --stage kc_on
+#   … 用語集を写したエージェント（dbt-gcp-<構成>-kci）を揃えてから …
+uv run dbt-gcp-eval agents-sync --project <PROJECT_ID> --stage kc_import
+uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> --stage kc_import
 
 # 1構成 × 1問 × 1回だけ
 uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> --stage kc_off --config C1 --question K1 --trials 1
 ```
+
+- gRPC の名前解決（c-ares）が `Could not contact DNS servers` で失敗することがある（OS の名前解決は通る）。そのときは `export GRPC_DNS_RESOLVER=native` で流す
 
 - 設定は `harness.yaml`（ロケーション・エージェントの ID・モデル・課金の上限・試行の数・回す問い・構成ごとの公開層・段階・Knowledge Catalog のリソース）、問いの文は `specs/prompts_ja.yaml`
 - 公開層: C0 は Mart だけ、C1・C3・C4 は Mart と Graph、C2 は Graph 3つと履歴 view。Mart は C0・C1・C3・C4 で同じ9テーブル（データセットだけが違う）。会員のテーブルはフェーズ B で足す
