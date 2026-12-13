@@ -76,20 +76,30 @@ resource "terraform_data" "dbt_catalog_import" {
   }
 
   # 取り込んだエントリを消す（entry group 自体は、この後に Terraform が消す）
+  # - entry group 自身のエントリ（entryType が entrygroup）は Dataplex が持つもので消せないので除く
+  # - 親のエントリを消すと子のエントリも消えることがあり、一覧を取ったあとに消えたものは notFound になる。
+  #   1件ずつの失敗では止めず、最後にまだ残っている dbt のエントリがあれば失敗にする
   provisioner "local-exec" {
     when    = destroy
     command = <<-EOT
-      for e in $(gcloud dataplex entries list \
+      list() {
+        gcloud dataplex entries list \
           --project="${self.input.project}" \
           --location="${self.input.location}" \
           --entry-group="${self.input.entry_group}" \
-          --format='value(name.basename())'); do
+          --format='value(name.basename(),entryType.basename())' |
+          awk '$2 != "entrygroup" { print $1 }'
+      }
+      for e in $(list); do
         gcloud dataplex entries delete "$e" \
           --project="${self.input.project}" \
           --location="${self.input.location}" \
           --entry-group="${self.input.entry_group}" \
-          --quiet
+          --quiet >/dev/null 2>&1 || true
       done
+      left=$(list | wc -l | tr -d ' ')
+      echo "残っている dbt のエントリ: $left"
+      test "$left" -eq 0
     EOT
   }
 
