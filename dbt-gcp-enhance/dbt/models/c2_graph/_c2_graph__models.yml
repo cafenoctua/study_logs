@@ -7,8 +7,9 @@ models:
   # ノードとエッジの定義は macros/c2_graph.sql。3つとも同じ定義から、ノードの組み合わせを変えて作る
   - name: c2_graph
     description: |
-      C2 の Property Graph（16 ノード・18 エッジ）。Raw Vault の Hub・Link（non-historized link も）をノードにし、Link から Hub・Link へ多対一のエッジを張る。
-      Satellite は履歴 view（c2_sat_*_history）をノードにして、親の Hub・Link へエッジを張る。セッションの属性（c2_session_attributes）は hub_session へ張る
+      C2 の Property Graph（21 ノード・24 エッジ）。Raw Vault の Hub・Link（non-historized link・Same-As Link も）をノードにし、Link から Hub・Link へ多対一のエッジを張る。
+      Satellite は履歴 view（c2_sat_*_history）をノードにして、親の Hub・Link へエッジを張る。セッションの属性（c2_session_attributes）は hub_session へ張る。
+      sal_member から hub_member へは、本人へのエッジ（sal_member_to_hub_member）と代表へのエッジ（sal_member_to_master_hub_member）の2本がある
     config:
       contract:
         enforced: false
@@ -25,6 +26,14 @@ models:
     description: |
       c2_graph のうち端末・セッション・イベントの部分（9 ノード・9 エッジ）。hub_order・hub_product・hub_device・hub_session、
       link_device_session・link_order_session・nh_link_ga4_event・nh_link_ga4_event_item、セッションの属性の view
+    config:
+      contract:
+        enforced: false
+
+  - name: c2_graph_members
+    description: |
+      c2_graph のうち会員（CRM）の部分（6 ノード・6 エッジ）。hub_member・hub_device、link_member_device・sal_member、
+      会員と、会員と端末の紐づけの履歴 view
     config:
       contract:
         enforced: false
@@ -251,3 +260,67 @@ models:
       - name: traffic_medium
         data_type: string
         description: event_at の順で最初の NULL でない GA4 の traffic_source.medium
+
+  - name: c2_sat_member_history
+    description: "会員の Satellite（raw_vault.sat_member）の履歴。grain: 1行 = 1会員 ID × 届いた時点。親は hub_member"
+    config:
+      contract:
+        enforced: true
+      meta:
+        grain: [hk_member_h, ldts]
+    data_tests:
+      - unique:
+          name: c2_sat_member_history_key_unique
+          column_name: "concat(hk_member_h, '|', cast(ldts as string))"
+    columns:
+      - name: hk_member_h
+        data_type: string
+        description: 会員のハッシュキー（raw_vault.hub_member）
+        data_tests:
+          - not_null
+      - name: ldts
+        data_type: timestamp
+        description: その行の内容が届いた時刻（CRM の registered_at）
+        data_tests:
+          - not_null
+      - name: ledts
+        data_type: timestamp
+        description: 同じ会員 ID の次の行の ldts（その行の内容が置き換えられた時刻）。最新の行は NULL
+      - name: email_hash
+        data_type: string
+        description: メールアドレスのハッシュ（CRM の email_hash）
+      - name: member_rank
+        data_type: string
+        description: 会員ランク（bronze・silver・gold・platinum）
+      - name: registered_at
+        data_type: timestamp
+        description: 会員登録の時刻（UTC）
+
+  - name: c2_sat_member_device_history
+    description: "会員と端末の紐づけの Satellite（raw_vault.sat_member_device）の履歴。grain: 1行 = 1会員 × 1端末 × 届いた時点。親は link_member_device"
+    config:
+      contract:
+        enforced: true
+      meta:
+        grain: [hk_member_device_l, ldts]
+    data_tests:
+      - unique:
+          name: c2_sat_member_device_history_key_unique
+          column_name: "concat(hk_member_device_l, '|', cast(ldts as string))"
+    columns:
+      - name: hk_member_device_l
+        data_type: string
+        description: 会員と端末の組のハッシュキー（raw_vault.link_member_device）
+        data_tests:
+          - not_null
+      - name: ldts
+        data_type: timestamp
+        description: その行の内容が届いた時刻（CRM の linked_at）
+        data_tests:
+          - not_null
+      - name: ledts
+        data_type: timestamp
+        description: 同じ組の次の行の ldts（その行の内容が置き換えられた時刻）。最新の行は NULL
+      - name: linked_at
+        data_type: timestamp
+        description: 紐づけが判明した時刻（UTC。CRM の linked_at）

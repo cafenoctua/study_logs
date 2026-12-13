@@ -24,11 +24,12 @@ cp profiles.yml.example profiles.yml   # profiles.yml は git に入れない
 export DBT_PROFILES_DIR=.
 
 $DBT debug       # 接続の確認
-$DBT build       # フェーズ A（GA4 + OMS + PIM）
-
-# フェーズ B（scripts/data/90_load_crm_phase_b.sql で CRM を投入したあと）
-$DBT build --vars '{phase_b: true}'
+$DBT build       # フェーズ B（GA4 + OMS + PIM + CRM）。M9 から既定
 ```
+
+- `vars.phase_b` は既定で true（`scripts/data/90_load_crm_phase_b.sql` で CRM を投入済み。M9 = cafenoctua/notes#129）
+  - Fusion は `dbt_project.yml` の `+enabled` の `var()` に `vars:` の値を渡さない（`--vars` を付けないと `var()` の既定値になる）ので、`var('phase_b', true)` の既定値も true にした
+  - Raw Vault の会員・C2 の会員のノード・C3 の `dim_member` と `person_key` は CRM を前提にするので、`--vars '{phase_b: false}'` では parse できない。フェーズ A の結果は M8 までのコミットで測ったもの
 
 - 認証は ADC（`method: oauth`）+ `impersonate_service_account`。SA の鍵は作らない
 - プロジェクトは環境変数 `DBT_GCP_PROJECT` で渡す。SA は `sa-dbt@<project>.iam.gserviceaccount.com`
@@ -59,7 +60,7 @@ dbt はデータセットを作らない。Terraform で作り、`sa-dbt` に da
 | `models/staging/ga4/` | `stg_ga4_events`（1イベント）、`stg_ga4_event_items`（イベント × 商品）、`stg_ga4_sessions`（1セッション） | table（GA4 の再スキャンを避ける） |
 | `models/staging/oms/` | `stg_oms_orders`・`stg_oms_order_lines`・`stg_oms_returns` | view |
 | `models/staging/pim/` | `stg_pim_products`（現在）・`stg_pim_product_history`（届いた履歴の行。今の正は `is_current_record`）・`stg_pim_product_versions`（版ごとの今の正） | view |
-| `models/staging/crm/` | `stg_crm_members`・`stg_crm_member_devices`（フェーズ B。`phase_b: true` のときだけ有効） | view |
+| `models/staging/crm/` | `stg_crm_members`・`stg_crm_member_devices`（フェーズ B。`phase_b: true`（既定）のときに有効。C1（M10）・Raw Vault が読む） | view |
 | `models/marts/c1_star/` | C0/C1 で共有するスター（下記）。semantic model もここの YAML に書く | table（contract enforced） |
 | `models/marts/c1_star/graph/` | C1 の Graph（`c1_graph`）。semantic model から生成する（手で編集しない） | property_graph |
 | `snapshots/` | `dim_product_scd2`（`c1_star`）。スターからは `dim_product_version` を通して使う | snapshot |

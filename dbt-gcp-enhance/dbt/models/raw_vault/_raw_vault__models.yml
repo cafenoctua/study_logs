@@ -56,7 +56,7 @@ models:
           - not_null
 
   - name: hub_device
-    description: "端末の Hub。grain: 1行 = 1端末（user_pseudo_id）。OMS の注文と GA4 のイベントに現れた端末を1回ずつ持つ"
+    description: "端末の Hub。grain: 1行 = 1端末（user_pseudo_id）。OMS の注文、GA4 のイベント、CRM の会員と端末の紐づけに現れた端末を1回ずつ持つ"
     config:
       meta:
         grain: [hk_device_h]
@@ -109,6 +109,31 @@ models:
           - not_null
       - name: rsrc
         description: ソースのテーブル（ga4.events）
+        data_tests:
+          - not_null
+
+  - name: hub_member
+    description: "会員の Hub。grain: 1行 = 1会員 ID（member_id）。CRM の会員と、会員と端末の紐づけに現れた会員 ID を1回ずつ持つ"
+    config:
+      meta:
+        grain: [hk_member_h]
+    columns:
+      - name: hk_member_h
+        description: 会員のハッシュキー（member_id の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: member_id
+        description: 会員 ID（CRM の member_id）
+        data_tests:
+          - unique
+          - not_null
+      - name: ldts
+        description: その会員 ID が最初に現れた行の ldts
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: その会員 ID が最初に現れたソースのテーブル（src.crm_members など）
         data_tests:
           - not_null
 
@@ -304,6 +329,78 @@ models:
         description: その組で transaction_id が最初に現れたイベントの時刻
       - name: rsrc
         description: ソースのテーブル（ga4.events）
+
+  - name: link_member_device
+    description: |
+      会員と端末の Link。grain: 1行 = 1会員 ID × 1端末（CRM の会員と端末の紐づけ）。
+      紐づけが判明した時刻（linked_at）は sat_member_device にある
+    config:
+      meta:
+        grain: [hk_member_device_l]
+    columns:
+      - name: hk_member_device_l
+        description: 会員と端末の組のハッシュキー（member_id・user_pseudo_id の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: hk_member_h
+        description: 会員のハッシュキー（→ hub_member）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_member')
+                field: hk_member_h
+      - name: hk_device_h
+        description: 端末のハッシュキー（→ hub_device）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_device')
+                field: hk_device_h
+      - name: ldts
+        description: その組の linked_at（紐づけが判明した時刻）
+      - name: rsrc
+        description: ソースのテーブル（src.crm_member_devices）
+
+  - name: sal_member
+    description: |
+      会員の Same-As Link。grain: 1行 = 1会員 ID（hub_member の全件）。
+      同じ email_hash を持つ会員 ID の中で、registered_at が最も早い会員 ID（同時刻なら member_id の小さいほう）を代表の会員 ID として指す。
+      代表の会員 ID は自分自身を指す。email_hash が NULL の会員 ID も自分自身を指す
+    config:
+      meta:
+        grain: [hk_member_h]
+    columns:
+      - name: hk_member_sal
+        description: 会員 ID と代表の会員 ID の組のハッシュキー（member_id・代表の member_id の MD5）
+        data_tests:
+          - unique
+          - not_null
+      - name: hk_member_h
+        description: 会員のハッシュキー（→ hub_member）
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_member')
+                field: hk_member_h
+      - name: hk_master_member_h
+        description: 代表の会員のハッシュキー（→ hub_member）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_member')
+                field: hk_member_h
+      - name: ldts
+        description: 本人と代表の sat_member の ldts の遅いほう（その組が分かった時刻）
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: ソースのテーブル（src.crm_members。email_hash を突き合わせた結果）
 
   - name: nh_link_ga4_event
     description: |
@@ -580,3 +677,69 @@ models:
         description: 定価（USD。pim_products に届いた時点の値）
       - name: updated_at
         description: PIM で最後に履歴が届いた時刻
+
+  - name: sat_member
+    description: |
+      会員の Satellite（hub_member）。grain: 1行 = 1会員 ID × 内容が変わって届いた時点（hk_member_h × ldts）。
+      CRM の会員の属性を持つ
+    config:
+      meta:
+        grain: [hk_member_h, ldts]
+    data_tests:
+      - unique:
+          name: sat_member_hk_ldts_unique
+          column_name: "concat(hk_member_h, '|', cast(ldts as string))"
+    columns:
+      - name: hk_member_h
+        description: 会員のハッシュキー（→ hub_member）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('hub_member')
+                field: hk_member_h
+      - name: hd_member_s
+        description: 属性（email_hash・member_rank・registered_at）のハッシュ
+      - name: ldts
+        description: 会員の registered_at
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: ソースのテーブル（src.crm_members）
+      - name: email_hash
+        description: メールアドレスのハッシュ（CRM の email_hash）
+      - name: member_rank
+        description: 会員ランク（bronze / silver / gold / platinum）
+      - name: registered_at
+        description: 会員登録の時刻（UTC）
+
+  - name: sat_member_device
+    description: |
+      会員と端末の紐づけの Satellite（link_member_device）。grain: 1行 = 1会員 × 1端末 × 内容が変わって届いた時点（hk_member_device_l × ldts）。
+      紐づけが判明した時刻（CRM の linked_at）を持つ
+    config:
+      meta:
+        grain: [hk_member_device_l, ldts]
+    data_tests:
+      - unique:
+          name: sat_member_device_hk_ldts_unique
+          column_name: "concat(hk_member_device_l, '|', cast(ldts as string))"
+    columns:
+      - name: hk_member_device_l
+        description: 会員と端末の組のハッシュキー（→ link_member_device）
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('link_member_device')
+                field: hk_member_device_l
+      - name: hd_member_device_s
+        description: 属性（linked_at）のハッシュ
+      - name: ldts
+        description: 紐づけの linked_at
+        data_tests:
+          - not_null
+      - name: rsrc
+        description: ソースのテーブル（src.crm_member_devices）
+      - name: linked_at
+        description: 紐づけが判明した時刻（UTC。CRM の linked_at）

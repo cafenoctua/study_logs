@@ -81,10 +81,13 @@ configs:
       - c2_graph.c2_sat_product_history
       - c2_graph.c2_sat_product_state_history
       - c2_graph.c2_session_attributes
+      - c2_graph.c2_sat_member_history          # フェーズ B（cafenoctua/notes#129）
+      - c2_graph.c2_sat_member_device_history   # フェーズ B
     property_graphs:
       - c2_graph.c2_graph
       - c2_graph.c2_graph_orders
       - c2_graph.c2_graph_ga4
+      - c2_graph.c2_graph_members               # フェーズ B。会員の部分（GRAPH_EXPAND 用）
     measures: true      # C2 の Graph にも生の列の COUNT・SUM の Measures がある
   C3:   # Raw Vault → Information Mart + Measures + Graph
     tables:
@@ -97,6 +100,7 @@ configs:
       - c3_mart.dim_product
       - c3_mart.dim_product_version
       - c3_mart.dim_date
+      - c3_mart.dim_member      # フェーズ B（cafenoctua/notes#129）
     property_graphs:
       - c3_mart.c3_graph
     measures: true

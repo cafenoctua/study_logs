@@ -10,7 +10,7 @@
 #     指標は、参照する semantic model がすべてこの構成のものなら数える
 # - depends_on: この構成が下に敷いている構成。「依存を含む」の列で、その構成のファイルを足す（重複は1回。analyses は足さない）
 #
-# まだない構成（C2・C3）は、作ったときにここへ足す
+# Raw Vault は C2・C3 が共有する。C2・C3 は depends_on で足した「依存を含む」の行も出す
 
 semantic_manifest = "target/semantic_manifest.json"
 
@@ -20,8 +20,6 @@ description = "staging（C0〜C4 が共有する内部層。各構成の数に�
 models = ["models/staging/**/*.sql"]
 yaml = ["models/staging/**/*.yml"]
 yaml_semantic = "include"
-# フェーズ B（phase_b: true のときだけ有効）
-exclude = ["models/staging/crm/*"]
 
 [[configurations]]
 name = "C0"
@@ -46,15 +44,35 @@ analyses = ["analyses/c1/*.sql"]
 semantic_datasets = ["c1_star"]
 exclude = ["models/marts/c1_star/dim_member.sql"]
 
-# [[configurations]]
-# name = "C2"
-# description = "Raw Vault + 履歴 view + Graph（c2_graph）"
-# models = ["models/raw_vault/**/*.sql", "models/c2_graph/**/*.sql"]
-# ...
+[[configurations]]
+name = "Raw Vault"
+description = "C2・C3 で共有する Raw Vault（raw_vault。stage と Same-As Link を含む）"
+models = ["models/raw_vault/**/*.sql"]
+yaml = ["models/raw_vault/**/*.yml"]
+yaml_semantic = "include"
+semantic_datasets = []
 
-# [[configurations]]
-# name = "C3"
-# ...
+[[configurations]]
+name = "C2"
+description = "Raw Vault の上に直接 Graph（c2_graph の履歴 view + 手で書いた Graph）。Graph の定義のマクロ（macros/c2_graph.sql）はモデル1つとして数える"
+models = ["models/c2_graph/*.sql", "macros/c2_graph.sql"]
+yaml = ["models/c2_graph/*.yml"]
+yaml_semantic = "include"
+analyses = ["analyses/c2/*.sql"]
+semantic_datasets = []
+depends_on = ["Raw Vault"]
+# 比べるための Graph（既定で無効。公開層に入れない）
+exclude = ["models/c2_graph/c2_graph_link_as_edge.sql"]
+
+[[configurations]]
+name = "C3"
+description = "Raw Vault → Information Mart（c3_mart）+ semantic model + 生成した Graph（c3_graph）"
+models = ["models/marts/c3_mart/*.sql", "models/marts/c3_mart/graph/*.sql"]
+yaml = ["models/marts/c3_mart/*.yml"]
+yaml_semantic = "include"
+analyses = ["analyses/c3/*.sql"]
+semantic_datasets = ["c3_mart"]
+depends_on = ["Raw Vault"]
 
 [[configurations]]
 name = "C4"

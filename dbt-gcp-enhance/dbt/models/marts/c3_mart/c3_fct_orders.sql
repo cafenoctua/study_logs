@@ -1,5 +1,5 @@
 -- 注文。OMS の注文（sat_order の注文ごとに ldts が最大の行）に、端末（link_order_device）、明細の数、
--- GA4 で transaction_id が現れたセッション（link_order_session）を付ける
+-- GA4 で transaction_id が現れたセッション（link_order_session）、端末の人物（person_key）を付ける
 with orders as (
     select h.order_id, s.*
     from {{ ref('sat_order') }} as s
@@ -11,6 +11,17 @@ devices as (
     select l.hk_order_h, d.user_pseudo_id
     from {{ ref('link_order_device') }} as l
     inner join {{ ref('hub_device') }} as d using (hk_device_h)
+),
+
+-- 端末の人物: 端末 → 会員（link_member_device）→ 代表の会員（sal_member）。linked_at によらずすべての紐づけを使う
+-- 1端末が複数の人物に紐づいたときは代表の会員 ID の小さいほう（このデータでは 0 件）
+device_persons as (
+    select d.user_pseudo_id, min(m.member_id) as person_key
+    from {{ ref('link_member_device') }} as l
+    inner join {{ ref('hub_device') }} as d using (hk_device_h)
+    inner join {{ ref('sal_member') }} as s using (hk_member_h)
+    inner join {{ ref('hub_member') }} as m on m.hk_member_h = s.hk_master_member_h
+    group by d.user_pseudo_id
 ),
 
 lines as (
@@ -40,6 +51,7 @@ ga4_sessions as (
 select
     o.order_id,
     d.user_pseudo_id,
+    p.person_key,
     g.session_key,
     o.ordered_at,
     o.order_date,
@@ -54,5 +66,6 @@ select
     o.total_amount
 from orders as o
 left join devices as d using (hk_order_h)
+left join device_persons as p using (user_pseudo_id)
 left join lines_agg as l using (hk_order_h)
 left join ga4_sessions as g using (hk_order_h)
