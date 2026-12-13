@@ -5,7 +5,7 @@ C3 の Gemini エージェントは `c3_mart` だけを見るので、`c3_mart` 
 
 | ファイル | 中身 |
 |---|---|
-| `c3_<C1 のモデル名>.sql`（10）| `raw_vault` の Hub・Link・Satellite から C1 のモデルと同じ列を組む SQL（`c3_dim_member` はフェーズ B。C1 の `dim_member` は M10 で合わせる） |
+| `c3_<C1 のモデル名>.sql`（10）| `raw_vault` の Hub・Link・Satellite から C1 のモデルと同じ列を組む SQL（`c3_dim_member` はフェーズ B。C1 の `dim_member` は M10 で合わせた） |
 | `_c3_mart__models.yml` | テーブル・列の description、contract、テスト（C1 と同じもの）、semantic model と指標（`c3_*`）、`c3_graph` の config |
 | `graph/c3_graph.sql` | `scripts/gen_graph` で `c3_*` の semantic model だけから生成した Graph（手で編集しない）。ラベル・MEASURE 名は `c1_graph` と同じ |
 | `../../../analyses/c3/` | K1・K2・G2・T1・T2 を `c3_graph` で解く SQL（`analyses/c1/` とはグラフ名だけが違う）。フェーズ B の G1・R1・R2 |
@@ -86,7 +86,7 @@ uv run gen-graph --manifest ../../dbt/target/semantic_manifest.json \
 
 - `c3_graph.sql` は `c1_graph.sql` と `ref()` の先（`ref('fct_orders')` / `ref('c3_fct_orders')`）だけが違う（18 か所。ラベル・プロパティ・description・MEASURE・エッジ名は同じ）。
   `diff <(sed "s/ref('c3_/ref('/" c3_mart/graph/c3_graph.sql) c1_star/graph/c1_graph.sql` で差分なし
-  - フェーズ B（M9）で `c3_graph` に `dim_member` と `person_key` が入った。M10 で C1 に同じものが入るまでは、この diff は `dim_member` の分（16 行）だけ差が出る
+  - フェーズ B（M9）で `c3_graph` に `dim_member` と `person_key` が入った。M10（cafenoctua/notes#130）で C1 に同じものを入れ、この diff はまた差分なしになった
 - 根と `start_node` は C1 と同じ（`dbt/README.md` の「C1 の Graph」）
 
 ## フェーズ B: 会員（M9）と、C1 が合わせる形（M10 へ）
@@ -209,7 +209,7 @@ C1 の結果（`dbt/README.md`）と同じ値（K1 は C1 と同じ）。
 
 - 共有: staging（`models/staging/`。フェーズ B の CRM を含む）。どの構成の数にも入れない
 - Raw Vault: Hub 5・Link 5・Same-As Link 1・non-historized link 3・Satellite 6 と stage 15（`models/raw_vault/`）。C2 と共有するが、C3 の数には全部入る
-- C0・C1 はまだフェーズ A（M10 で `dim_member` と `person_key` を足す）。C3 はフェーズ B を含むので、そのまま比べられない
+- この表は M9 の時点（C0・C1 はまだフェーズ A）。M10 のあとの表と、フェーズ B の変更量の5構成の比較は `models/marts/c4_mart/README.md` の「フェーズ B」
 - 数え方は C4 の README と同じ（行数は空行とコメントだけの行を除く。Graph は生成物で手で書く量には入らない）
 
 ### M9（フェーズ B の会員）で変えた量
@@ -232,7 +232,7 @@ C1 の結果（`dbt/README.md`）と同じ値（K1 は C1 と同じ）。
 
 ## 未解決・あとでやること
 
-- C1（M10）で `dim_member` と `person_key` を上の「C1 が合わせる形」のとおりに足したら、`EXCEPT DISTINCT` と `c3_graph.sql` / `c1_graph.sql` の diff で C1 と C3 がそろったかを確かめる
+- ~~C1（M10）で `dim_member` と `person_key` を足したら、C1 と C3 がそろったかを確かめる~~ → M10 で確かめた（10 テーブルとも `EXCEPT DISTINCT` が両方向 0、`c3_graph.sql` / `c1_graph.sql` の diff は `ref()` の先だけ。`models/marts/c4_mart/README.md` の「フェーズ B」）
 - C1 の YAML（description・semantic model・テスト）を変えたら、C3 の YAML も手で合わせる。列のずれは contract で気づけるが、description と指標の式のずれは気づけない（`c3_graph.sql` と `c1_graph.sql` の diff で気づける）
 - MetricFlow の名前（semantic model・entity・指標）は `c3_` 付き。C3 のエージェントに `mf query` を使わせるなら、そこの名前は C1 と違う
 - `c3_graph` の description は dbt の docs にだけ残る（`property_graph` materialization は persist_docs をしない。`c1_graph` も同じ）

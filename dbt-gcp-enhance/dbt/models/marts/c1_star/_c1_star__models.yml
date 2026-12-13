@@ -209,6 +209,63 @@ models:
         description: その版の内容が PIM に届いた時刻
         data_type: timestamp
 
+  - name: dim_member
+    description: |
+      会員のディメンション（名寄せ後の人物）。grain: 1行 = 1人物（person_key）。
+      stg_crm_members で同じ email_hash の会員 ID を1人物にまとめたもの。属性は代表の会員 ID（person_key）の値。
+      fct_orders.person_key がつながる
+    config:
+      meta:
+        grain: [person_key]
+    semantic_model:
+      enabled: true
+    agg_time_dimension: registered_at
+    constraints:
+      - type: primary_key
+        columns: [person_key]
+    columns:
+      - name: person_key
+        description: 人物のキー（代表の会員 ID。同じ email_hash の会員 ID のうち registered_at が最も早いもの）
+        data_type: string
+        entity:
+          type: primary
+          name: person
+        constraints:
+          - type: not_null
+        data_tests:
+          - unique
+      - name: email_hash
+        description: メールアドレスのハッシュ（CRM の email_hash）
+        data_type: string
+      - name: member_rank
+        description: 代表の会員 ID の会員ランク（bronze / silver / gold / platinum）
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["bronze", "silver", "gold", "platinum"]
+      - name: registered_at
+        description: 代表の会員 ID の会員登録の時刻（UTC）
+        data_type: timestamp
+        granularity: day
+        dimension:
+          type: time
+      - name: member_id_count
+        description: その人物の会員 ID の数
+        data_type: int64
+      - name: device_count
+        description: その人物の会員 ID に紐づく端末（user_pseudo_id）の重複なしの数
+        data_type: int64
+    metrics:
+      - name: person_count
+        description: 人物の数（person_key の重複なしの数）
+        type: simple
+        agg: count_distinct
+        expr: person_key
+
   - name: fct_orders
     description: |
       注文のファクト。grain: 1行 = 1注文（order_id）。ソースは OMS の注文ヘッダ。
@@ -248,6 +305,17 @@ models:
           type: categorical
         data_tests:
           - not_null
+      - name: person_key
+        description: 注文した端末の人物（dim_member）。会員に紐づいていない端末は NULL
+        data_type: string
+        entity:
+          type: foreign
+          name: person
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_member')
+                field: person_key
       - name: session_key
         description: 購入した GA4 のセッション（fct_sessions）。計測漏れの注文は NULL
         data_type: string
@@ -397,6 +465,14 @@ models:
       - name: user_pseudo_id
         description: 注文した端末の ID
         data_type: string
+      - name: person_key
+        description: 注文した端末の人物（dim_member の person_key）。会員に紐づいていない端末は NULL
+        data_type: string
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_member')
+                field: person_key
       - name: ordered_at
         description: 注文した時刻（UTC）
         data_type: timestamp
@@ -507,6 +583,16 @@ models:
         data_type: string
         dimension:
           type: categorical
+      - name: person_key
+        description: 注文した端末の人物（dim_member の person_key）。会員に紐づいていない端末は NULL
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_member')
+                field: person_key
       - name: returned_at
         description: 返品した時刻（UTC）
         data_type: timestamp
@@ -548,7 +634,7 @@ models:
   - name: fct_sessions
     description: |
       GA4 のセッションのファクト。grain: 1行 = 1セッション（session_key = user_pseudo_id-ga_session_id）。
-      端末単位（会員への紐づけはしていない）
+      端末単位。person_key は端末の人物（dim_member）
     config:
       meta:
         grain: [session_key]
@@ -576,6 +662,16 @@ models:
           type: categorical
         data_tests:
           - not_null
+      - name: person_key
+        description: 端末の人物（dim_member の person_key）。会員に紐づいていない端末は NULL
+        data_type: string
+        dimension:
+          type: categorical
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_member')
+                field: person_key
       - name: ga_session_number
         description: 端末の何回目のセッションか
         data_type: int64
@@ -819,9 +915,6 @@ models:
         type: simple
         agg: count
         expr: case when view_item_count > 0 and ga4_purchase_item_count > 0 then category_device_key end
-
-  - name: dim_member
-    description: "TODO（フェーズ B、M10）: 会員のディメンション。今は無効"
 
 # 複数の semantic model にまたがる指標（MetricFlow にだけ置く。ratio は Graph の MEASURE に生成されない）
 metrics:

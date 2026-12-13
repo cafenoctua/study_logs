@@ -1,15 +1,15 @@
-# C4（選択的 Vault）の公開層 `c4_mart`（フェーズ A）
+# C4（選択的 Vault）の公開層 `c4_mart`（フェーズ A・B）
 
-cafenoctua/notes#128（M8）。C4 は Vault に会員の領域だけを入れる構成（設計ノートの H3）。
+cafenoctua/notes#128（M8）、フェーズ B の会員は cafenoctua/notes#130（M10）。C4 は Vault に会員の領域だけを入れる構成（設計ノートの H3）。
 フェーズ A には会員の領域がないので、C4 の中身は C1 と同じになる。それでも C4 の Gemini エージェントは `c4_mart` だけを見るので、
-`c4_mart` に自前のテーブルと Graph（`c4_graph`）を置く。会員の領域はフェーズ B（M9/M10）で Raw Vault から足す。
+`c4_mart` に自前のテーブルと Graph（`c4_graph`）を置く。会員の領域はフェーズ B（M10）で Raw Vault（M9 で C3 と共有）から足した（下の「フェーズ B」）。
 
 | ファイル | 中身 |
 |---|---|
-| `c4_<C1 のモデル名>.sql`（9つ） | C1 のスター（`c1_star`）のモデルを `ref` して `select *` するだけ |
+| `c4_<C1 のモデル名>.sql`（10） | C1 のスター（`c1_star`）のモデルを `ref` して `select *` するだけ。フェーズ B の `c4_dim_member` は Raw Vault から組み、`c4_fct_orders`・`c4_fct_order_lines`・`c4_fct_returns`・`c4_fct_sessions` は C1 の行を写して `person_key` だけを Raw Vault から付け直す |
 | `_c4_mart__models.yml` | テーブル・列の description、contract、semantic model と指標（`c4_*`）、`c4_graph` の config |
 | `graph/c4_graph.sql` | `scripts/gen_graph` で `c4_*` の semantic model だけから生成した Graph（手で編集しない）。ラベル・MEASURE 名は `c1_graph` と同じ |
-| `../../../analyses/c4/` | K1・K2・G2・T1・T2 を `c4_graph` で解く SQL（`analyses/c1/` とはグラフ名だけが違う） |
+| `../../../analyses/c4/` | K1・K2・G2・T1・T2 を `c4_graph` で解く SQL（`analyses/c1/` とはグラフ名だけが違う）。フェーズ B の G1・R1・R2 |
 
 `dbt_project.yml` は変えていない。データセット・タグ・contract などは `_c4_mart__models.yml` の `config:` に書いた。
 
@@ -27,7 +27,7 @@ C1 のマートを、`c4_mart` の **テーブル** として写す（`select * 
 - テストは主キーの `unique` だけ。値の検査（`not_null`・`relationships`）は C1 のテストに任せる（中身は C1 と同じ行）
 - description は C1 と同じ。C1 では別のテーブル名を指していた2か所だけ直した（`dim_product` の「版ごとの値」→ `dim_product_version`、`c1_star.dim_product_scd2`・`c1_star.stg_ga4_event_items` と書いて `c4_mart` にないことがわかるようにした）
 - `dim_product_scd2`（snapshot）は写さない。C4 は C1 と同じく `dim_product_version` を使う
-- フェーズ B で会員の領域を足すと、会員につながるモデル（`c4_fct_orders` など）は写しではなくなる。C1 と同じ列のままのモデルは写しのまま残す
+- フェーズ B で会員の領域を足すと、会員につながるモデル（`c4_fct_orders` など）は写しではなくなる。C1 と同じ列のままのモデルは写しのまま残す（M10 でそうした。下の「フェーズ B」）
 
 ## 名前の付け方
 
@@ -64,8 +64,8 @@ cd dbt-gcp-enhance/dbt
 $DBT parse
 
 cd ../scripts/gen_graph
-C1=dim_date,dim_product,dim_product_version,fct_orders,fct_order_lines,fct_returns,fct_sessions,fct_item_views,fct_category_device_activity
-C4=c4_dim_date,c4_dim_product,c4_dim_product_version,c4_fct_orders,c4_fct_order_lines,c4_fct_returns,c4_fct_sessions,c4_fct_item_views,c4_fct_category_device_activity
+C1=dim_date,dim_product,dim_product_version,dim_member,fct_orders,fct_order_lines,fct_returns,fct_sessions,fct_item_views,fct_category_device_activity
+C4=c4_dim_date,c4_dim_product,c4_dim_product_version,c4_dim_member,c4_fct_orders,c4_fct_order_lines,c4_fct_returns,c4_fct_sessions,c4_fct_item_views,c4_fct_category_device_activity
 
 uv run gen-graph --manifest ../../dbt/target/semantic_manifest.json \
   --graph-name c4_graph --out ../../dbt/models/marts/c4_mart/graph --include-semantic-models $C4
@@ -77,7 +77,7 @@ cd ../../dbt
 $DBT build -s tag:c4_mart      # c4_mart のテーブルと c4_graph（C1 のテーブルは作り直さない）
 ```
 
-- `c4_graph.sql` は `c1_graph.sql` と `ref()` の先（`ref('fct_orders')` / `ref('c4_fct_orders')`）だけが違う（ノード 9・エッジ 9 の 18 行。ラベル・プロパティ・MEASURE・エッジ名は同じ）。
+- `c4_graph.sql` は `c1_graph.sql` と `ref()` の先（`ref('fct_orders')` / `ref('c4_fct_orders')`）だけが違う（フェーズ A はノード 9・エッジ 9 の 18 行、フェーズ B はノード 10・エッジ 10 の 20 行。ラベル・プロパティ・MEASURE・エッジ名は同じ）。
   `diff <(sed "s/ref('c4_/ref('/" c4_mart/graph/c4_graph.sql) c1_star/graph/c1_graph.sql` で差分なし
 - 根は C1 と同じ `fct_order_lines`・`fct_returns`・`fct_item_views`・`fct_category_device_activity` の4つ
 - 根と `start_node` の考え方は `dbt/README.md` の「C1 の Graph」と同じ
@@ -104,7 +104,7 @@ $DBT build -s tag:c4_mart      # c4_mart のテーブルと c4_graph（C1 のテ
 
 C1 の結果（`dbt/README.md`）と同じ値。
 
-## 作る量の比較（C0〜C4）
+## 作る量の比較（C0〜C4。フェーズ A の時点）
 
 `scripts/count_models/count_models.py` で数える（標準ライブラリだけ。先に `dbt parse` して `target/semantic_manifest.json` を作る）。
 どのファイルがどの構成のものかは `scripts/count_models/count_models.toml` に書く。C2・C3 は作ったときにそこへ足す。
@@ -139,6 +139,133 @@ python3 scripts/count_models/count_models.py          # Markdown の表（--json
   97 行は Graph の名前を C1 にそろえる上書き（`label` 9 行、指標ごとの `measure_name` 4 行 × 22）
 - Graph は生成物なので、手で書く量には入らない（175 行）
 
+## フェーズ B: 会員を足す（M10、cafenoctua/notes#130）
+
+フェーズ B では CRM（会員）が届く。C4 では、これが「会員の領域が Vault に昇格する」出来事になる。
+C1（C0 と共有する `c1_star`）にも同じ会員を足し、C0・C1・C3・C4 の公開層を同じ形にそろえた（形は `models/marts/c3_mart/README.md` の「フェーズ B: 会員（M9）と、C1 が合わせる形」）。
+
+### C0/C1（`c1_star`）: staging から直接組む
+
+| モデル | 変更 | 読むもの |
+|---|---|---|
+| `dim_member` | 新規（M9 までは無効の仮置き） | `stg_crm_members`・`stg_crm_member_devices` |
+| `fct_orders` | `person_key` を足す（`user_pseudo_id` の次） | 上の2つに加えて、今までどおり OMS・GA4 の staging |
+| `fct_sessions` | `person_key` を足す（`user_pseudo_id` の次） | 同上 |
+| `fct_order_lines`・`fct_returns` | `person_key` を足す | `fct_orders` から引く（C3 と同じ。`fct_returns` は注文の端末も `stg_oms_orders` ではなく `fct_orders` から引くようにした） |
+
+- 人物（名寄せ）の規則は Vault の `sal_member` と同じ式をスターに書いた（`first_value(member_id) over (partition by email_hash order by registered_at, member_id)`。`email_hash` が NULL なら自分自身）
+  - スターには Same-As Link がないので、この式は `dim_member`・`fct_orders`・`fct_sessions` の3か所に出てくる（端末 → 人物の CTE は `fct_orders`・`fct_sessions` の2か所）。C3 では `sal_member` の1か所
+- semantic model `dim_member`（entity `person`、指標 `person_count`）、`fct_orders.person_key` は foreign entity `person`（→ エッジ `fct_orders_to_dim_member`）。`fct_returns`・`fct_sessions` の `person_key` は dimension、`fct_order_lines` は素の列（C3 と同じ）
+- `c1_graph` は 10 ノード・10 エッジ（`GRAPH_EXPAND` の上限ちょうど）。G1 の `GRAPH_EXPAND`（`start_node => 'fct_order_lines'` と `'fct_returns'`）が通ることで確かめた
+
+### C4（`c4_mart`）: 会員の領域を Vault から組む
+
+| モデル | 変更 | 読むもの |
+|---|---|---|
+| `c4_dim_member` | 新規 | `hub_member`・`sat_member`・`sal_member`・`link_member_device`（SQL は `c3_dim_member` と同じ） |
+| `c4_fct_orders`・`c4_fct_sessions` | 写し → C1 の行を写し、`person_key` だけを付け直す（`select * replace (...)`） | C1 の `fct_orders`・`fct_sessions` + `link_member_device`・`hub_device`・`sal_member`・`hub_member` |
+| `c4_fct_order_lines`・`c4_fct_returns` | 写し → 同上 | C1 の `fct_order_lines`・`fct_returns` + `c4_fct_orders` |
+| ほかの5つ | 変えない（写しのまま） | C1 のスター |
+
+- Raw Vault は M9 のもの（C2・C3 と共有）をそのまま読む。C4 のために Vault を複製していない。C4 が読むのは会員の部分だけ（`c3_mart` は読まない。manifest の依存は `c1_star`・`raw_vault`・`c4_mart` だけ）
+- 人物は Vault の `sal_member` から引くので、名寄せの規則は C4 の SQL に出てこない（C3 と同じ）。`c4_dim_member` の SQL は `c3_dim_member` の写し（Information Mart の SQL を2か所に持つ）
+- `select * replace` で列の順番を C1 のまま保つ。そのため C4 のファクトは C1 のファクトが `person_key` を持つことに依存する（C1 から `person_key` を外すと C4 の build が失敗する）。
+  C1 の `person_key` の値は使わず、Vault の値で置き換えている（このデータでは同じ値）
+- テスト: 写しは今までどおり主キーの `unique` だけ。Vault から組む会員の列（`c4_dim_member` と各ファクトの `person_key`）は C3 と同じテスト（`unique`・`not_null`・`accepted_values`・`relationships`）を持つ
+- 名前は今までと同じ決め方（semantic model `c4_dim_member`、entity `c4_person`、指標 `c4_person_count` → MEASURE `person_count`、ラベル `dim_member`）
+
+### BigQuery での確認（dbt Fusion 2.0.14・オンデマンド・2026-12-13）
+
+- `dbt build -s "dim_member+ fct_orders+ fct_sessions+" --exclude tag:c4_mart`: `c1_star` の7モデル + テスト 34 が成功
+- `dbt build -s "c4_dim_member c4_fct_orders+ c4_fct_sessions+ c4_fct_category_device_activity+"`: `c4_mart` の7モデル + テスト 12 が成功
+- `mf validate-configs`（dbt-metricflow 0.16.0）: 静的な検証、BigQuery に対する検証とも ERRORS 0 / WARNINGS 0。`mf query --metrics person_count`・`c4_person_count` はどちらも 53,924
+- `gen-graph --check`: `c1_graph`・`c3_graph`・`c4_graph` とも差分なし
+- `diff <(sed "s/ref('c3_/ref('/" c3_mart/graph/c3_graph.sql) c1_star/graph/c1_graph.sql`、`diff <(sed "s/ref('c4_/ref('/" c4_mart/graph/c4_graph.sql) c1_star/graph/c1_graph.sql` ともに差分なし（`ref()` の先だけが違う）
+- `c4_graph` の DDL が参照するテーブルはすべて `c4_mart`
+
+同じ名前のテーブルを全列の `EXCEPT DISTINCT` で両方向に比べた（C1 vs C3、C4 vs C1。どちらもすべて 0）
+
+| テーブル | 行数（C1 / C3 / C4） | C1 にだけ / C3 にだけ | C4 にだけ / C1 にだけ |
+|---|---:|---:|---:|
+| `dim_date` | 731 | 0 / 0 | 0 / 0 |
+| `dim_product` | 1,393 | 0 / 0 | 0 / 0 |
+| `dim_product_version` | 1,759 | 0 / 0 | 0 / 0 |
+| `dim_member` | 53,924 | 0 / 0 | 0 / 0 |
+| `fct_orders` | 4,681 | 0 / 0 | 0 / 0 |
+| `fct_order_lines` | 13,908 | 0 / 0 | 0 / 0 |
+| `fct_returns` | 396 | 0 / 0 | 0 / 0 |
+| `fct_sessions` | 360,129 | 0 / 0 | 0 / 0 |
+| `fct_item_views` | 2,748,246 | 0 / 0 | 0 / 0 |
+| `fct_category_device_activity` | 276,430 | 0 / 0 | 0 / 0 |
+
+- `person_key` がある行は `fct_orders` 1,336、`fct_sessions` 106,922（C3 の README と同じ）
+
+### フェーズ B の問い（G1・R1・R2）と正解
+
+`analyses/c0/`・`c1/`・`c4/` の結果を正解（`truth.truth_g1`・`truth_r1`・`truth_r2`）と FULL OUTER JOIN し（キーは NULL も等しいとみなす。片方にしかない行は各側の印の列で数える）、金額は 0.005、比率は 1e-6 の許容で比べた。R2 は順位ごとに X・商品・人数。
+正解は自分のアカウントで `bq` から読んだ（scratchpad の比較スクリプト。dbt のモデルからは読まない）。
+
+| 問い | 構成 | SQL | 結果 | 大きさ（行・JOIN・`GRAPH_EXPAND`・dry run） |
+|---|---|---|---|---|
+| G1 | C0 | `analyses/c0/g1_member_rank_net_sales.sql`（素の SQL） | 5 行すべて一致（純売上の合計 302,756.3） | 30 行・JOIN 4・0回・1.5 MB |
+| G1 | C1 | `analyses/c1/g1_member_rank_net_sales_c1.sql`（Measures） | 5 行すべて一致 | 23 行・JOIN 1・2回・1.7 MB |
+| G1 | C4 | `analyses/c4/g1_member_rank_net_sales_c4.sql`（Measures） | 5 行すべて一致 | 23 行・JOIN 1・2回・1.7 MB |
+| R1 | C0・C1・C4 | `r1_sessions_to_first_purchase*.sql`（テーブル） | 一致（1,038 人・2,985 セッション・平均 2.8757） | 21 行・JOIN 1・0回・15.7 MB |
+| R2 | C0・C1・C4 | `r2_next_order_products*.sql`（テーブル） | 一致（X = 9196652、1〜5位） | 54 行・JOIN 3・0回・0.4 MB |
+
+- G1: 会員でない注文はランクが NULL なので、JOIN の前に `'non_member'` に置き換えた（C0 は注文ごとのランクを作る CTE で、C1・C4 は2つの `GRAPH_EXPAND` の集計で。M9 の C3 と同じ）
+- C1・C4 の G1 は C3 の SQL とグラフ名だけが違う。R1・R2 は C0・C1・C3・C4 で同じ SQL（参照するテーブルだけが違う）。Measures で書けない問い（時刻の比較・注文の順番）なので、C1 でも C0 と同じ素の SQL になる
+
+### フェーズ B の変更量（仮説 H4: ソースを1つ足すと、どこまで波及するか）
+
+`git diff --numstat`（C0・C1・C4 は M9 のブランチとの差 = この PR。C2・C3 は main と M9 のブランチの差 = PR #86。README を除く）。
+モデルは「足した」「中身（SQL）を変えた」「SQL は同じだが作り直した（上流のモデルが作り直されたため）」に分けた。
+
+| 構成 | 変えたパス | ファイル | 追加 / 削除（行） | 足したモデル | 中身を変えたモデル | SQL は同じで作り直し | Graph |
+|---|---|---:|---:|---|---|---|---|
+| C0 | `models/marts/c1_star/`（`graph/` を除く） | 6 | +188 / −14（SQL +91 / −10、YAML +97 / −4） | `dim_member`（1） | `fct_orders`・`fct_order_lines`・`fct_returns`・`fct_sessions`（4） | `fct_category_device_activity`（1） | なし |
+| C1 | C0 と同じファイル + `graph/c1_graph.sql` | 7 | +204 / −14 | `dim_member`（1） | ファクト 4 | `fct_category_device_activity`・`c1_graph`（2） | 生成物 +16 / −0 |
+| C2 | Raw Vault + `models/c2_graph/`・`macros/c2_graph.sql` | 10 + 6 | +340 / −2 + +213 / −7 = +553 / −9 | Vault 7 + view 2・`c2_graph_members`（10） | `hub_device`（source を足しただけ。行は同じ）・`c2_graph` | — | 手で書く: マクロ +94 / −2、`c2_graph.sql` +8 / −3、`c2_graph_members.sql` +14 |
+| C3 | Raw Vault + `models/marts/c3_mart/` | 10 + 7 | +340 / −2 + +228 / −25 = +568 / −27 | Vault 7 + `c3_dim_member`（8） | `hub_device`・ファクト 4 | `c3_fct_category_device_activity`・`c3_graph`（2） | 生成物 +16 / −0 |
+| C4 | Raw Vault（会員の部分。M9 で C3 と共有）+ `models/marts/c4_mart/` | 10 + 7 | +340 / −2 + +211 / −10 = +551 / −12 | Vault 7 + `c4_dim_member`（8） | `hub_device`・ファクト 4（写し → `person_key` を付け直す SQL） | `c4_fct_category_device_activity`（写し）・`c4_graph`（2）。下に敷く C0 の 6 も作り直す | 生成物 +16 / −0 |
+
+- C0 と C1 は同じ `c1_star` のファイルを変えた（git の数は同じ）。C1 にだけ効くのは YAML の semantic まわり（`count_models` で +24 行）と `c1_graph`
+- Raw Vault の内訳: SQL +148 / −1、YAML +192 / −1（`hub_member`・`link_member_device`・`sat_member`・`sat_member_device`・`sal_member`・stage 2）。C2・C3・C4 で1回だけ作った
+- Mart の内訳: C1 は SQL +91 / −10・YAML +97 / −4、C3 は SQL +98 / −24・YAML +114 / −1、C4 は SQL +77 / −8・YAML +118 / −2
+- 問いの SQL（別に数える）: C0 3 ファイル +130、C1 3 ファイル +123、C2 4 ファイル +140 / −45、C3 3 ファイル +123、C4 3 ファイル +123
+
+読み方
+
+- 公開層での波及は C0・C1・C3・C4 で同じ: `dim_member` を1つ足し、ファクト4つの中身を変え、`fct_category_device_activity` を作り直す（Graph のある構成は Graph も +16 行）。
+  波及の広さは構成ではなく、そろえた公開層の形（`person_key` を4つのファクトに付ける）で決まった
+- 違いは公開層の下: C0/C1 は下の層がなく、名寄せの規則をスターの3モデルに書く（+188 行・1 か所の YAML）。C3・C4 は会員の Vault（+340 行・7 モデル、名寄せは `sal_member` の1か所）を足し、Mart はそれを JOIN するだけ
+- **C4 は C3 に近い。** フェーズ B で入ってきたのが会員、つまり C4 が Vault に通すと決めた領域そのものなので、C4 の変更は C3 とほぼ同じになる
+  - 下に要る Raw Vault は同じもの（+340 / −2）。`c4_dim_member` の SQL は `c3_dim_member` と同じ。ファクトの人物も同じ `sal_member` から引く
+  - C3 との差は Mart の SQL だけ（C4 +77 / −8、C3 +98 / −24）。C4 のファクトは写しなので `select * replace` で `person_key` を差し替えれば足り、C3 のように中身（`c3_fct_sessions` の集計など）を書き直さない
+  - C1 との共通点は「会員以外のモデルが写し（= C0 のスター）のまま変わらない」ことだが、フェーズ B の CRM は会員の領域しか持たないので、C3 でも会員以外のモデルは変わっていない。フェーズ B では、この差は出ない
+  - C4 の利点（Vault に通さない領域はスターのまま）が変更量に出るのは、会員以外のソース（たとえば別の注文系）を足すとき。そのとき C4 は C1 に近く、C3 は Vault から作り直すことになるはず（未検証）
+- C4 は C0 のスター（`c1_star`）を写しているので、C0 の変更（今回の `person_key`）にも引きずられる。C4 の build には `c1_star` の作り直しが先に要る
+
+### 作る量（M10 のあと。`count_models.py`）
+
+`count_models.toml` から C0・C1 の `dim_member` の除外を外し、C4 が使う Raw Vault の会員の部分を「Raw Vault（会員）」として足した（C4 の `depends_on`）。
+
+| 構成 | モデル | SQL 行 | YAML 行（うち semantic） | semantic model | 指標（simple / ratio など） | Graph（ファイル / 行） | 問いの SQL（ファイル / 行） |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 共有 | 11 | 221 | 403（0） | 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| C0 | 11 | 267 | 622（0） | 0 | 0 / 0 | 0 / 0 | 7 / 177 |
+| C1 | 11 | 267 | 961（339） | 10 | 23 / 3 | 1 / 191 | 8 / 167 |
+| Raw Vault | 35 | 547 | 922（0） | 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| Raw Vault（会員） | 8 | 122 | 0（0） | 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| C2（Raw Vault を含む） | 43 | 1,074 | 1,230（0） | 0 | 0 / 0 | 4 / 58 | 14 / 422 |
+| C3 | 10 | 323 | 1,110（479） | 10 | 23 / 3 | 1 / 191 | 8 / 167 |
+| C3（Raw Vault を含む） | 45 | 870 | 2,032（479） | 10 | 23 / 3 | 1 / 191 | — |
+| C4 | 10 | 64 | 1,022（479） | 10 | 23 / 3 | 1 / 191 | 8 / 167 |
+| C4（C0 + Raw Vault（会員）を含む） | 29 | 453 | 1,644（479） | 10 | 23 / 3 | 1 / 191 | — |
+
+- Raw Vault（会員）は SQL だけを数えた（YAML は Raw Vault の YAML に混ざっていて分けられない）。`hub_device` は GA4・OMS とも共有するが、C4 の人物の引き方に要るので入れた
+- フェーズ A との差: C0 は +1 モデル・SQL +73 行・YAML +69 行、C1 は YAML +93 行（うち semantic +24）・Graph +16 行、C4 は +1 モデル・SQL +55 行・YAML +110 行（うち semantic +33）
+
 ## 未解決・あとでやること
 
 - Gemini に見える名前のうち、BigQuery のテーブル名・Graph の名前は C1 とそろえたが、MetricFlow の名前（semantic model・entity・指標）は `c4_` 付きのまま。
@@ -146,3 +273,7 @@ python3 scripts/count_models/count_models.py          # Markdown の表（--json
 - C1 の YAML（description・semantic model）を変えたら、C4 の YAML も手で合わせる。列のずれは contract で気づけるが、description と指標の式のずれは気づけない
   - 指標を足したら `measure_name` も付ける。付け忘れると `c4_graph` の MEASURE 名だけ `c4_` 付きになる（エラーにはならない。`c4_graph.sql` と `c1_graph.sql` の diff で気づける）
 - `c4_graph` の description は dbt の docs にだけ残る（`property_graph` materialization は persist_docs をしない。`c1_graph` も同じ）
+- フェーズ B: `c4_dim_member` は `c3_dim_member` と同じ SQL を持つ（Information Mart の SQL が2か所）。片方を直したらもう片方も直す。`EXCEPT DISTINCT`（C4 vs C1、C3 vs C1）で気づける
+- フェーズ B: `c4_graph`（と `c1_graph`・`c3_graph`）は 10 ノード・10 エッジで `GRAPH_EXPAND` の上限に届いた。さらにノードかエッジを足すなら Graph を分ける
+- フェーズ B: `eval/harness.yaml` の `questions` はまだ K1・K2・G2・T1・T2 だけ。G1・R1・R2 を Gemini の試行に足すのは別の作業
+- 用語集（`terraform/glossary/terms.yaml`）の「人物」「会員ランク」に `c1_star`・`c4_mart` の `dim_member` の列を紐づけるのはこのブランチの外

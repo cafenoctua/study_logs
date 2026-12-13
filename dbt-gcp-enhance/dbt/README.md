@@ -77,7 +77,7 @@ C0（素の SQL）と C1（Measures）で同じテーブルを使う。C1 = C0 +
 
 | モデル | grain（1行 =） | 主なキー |
 |---|---|---|
-| `fct_orders` | 1注文 | `order_id`。`session_key` → `fct_sessions`、`order_date` → `dim_date` |
+| `fct_orders` | 1注文 | `order_id`。`session_key` → `fct_sessions`、`order_date` → `dim_date`、`person_key` → `dim_member`（フェーズ B） |
 | `fct_order_lines` | 1注文の1明細 | `order_line_id`。`order_id` → `fct_orders`、`product_id` → `dim_product`、`product_version_key` → `dim_product_version` |
 | `fct_returns` | 1返品 | `return_id`。`order_line_id` → `fct_order_lines` |
 | `fct_sessions` | 1セッション（端末単位） | `session_key` |
@@ -87,7 +87,7 @@ C0（素の SQL）と C1（Measures）で同じテーブルを使う。C1 = C0 +
 | `dim_product` | 1商品（現在の状態） | `product_id` |
 | `dim_product_version` | 1商品の1版（`dim_product_scd2` の `dbt_valid_to IS NULL` の行） | `product_version_key`。`product_id`（`dim_product` へのエッジは張らない） |
 | `dim_product_scd2` | 1商品の1版 × dbt が取り込んだ時点（snapshot） | `product_version_key`（`dbt_valid_to IS NULL` の行で一意） |
-| `dim_member` | （フェーズ B。M10 で足す。今は無効） | |
+| `dim_member` | 1人物（名寄せ後の会員。フェーズ B、M10 = cafenoctua/notes#130） | `person_key`（代表の会員 ID）。`fct_orders`・`fct_order_lines`・`fct_returns`・`fct_sessions` の `person_key` がつながる |
 
 - grain は各モデルの description の先頭と `meta.grain` に書いてある
 - 公開層なので model contract を enforced にし、主キーの制約（BigQuery では NOT ENFORCED）を付けた。snapshot には contract を付けられないのでテストだけ
@@ -100,6 +100,8 @@ C0（素の SQL）と C1（Measures）で同じテーブルを使う。C1 = C0 +
   - `dbt_valid_from` / `dbt_valid_to` は、その版の内容を dbt が知っていた期間。あとから届く訂正で切り替わる
 - `dim_product_version.previous_list_price` は同じ商品の1つ前の版の定価（`LAG`）。定価が変わった版を、ウィンドウ関数なしで（Graph からも）見分けられる
 - フェーズ A の問いを解く SQL: C0 は `analyses/c0/`（K1・K2・T1・T2）、C1 は `analyses/c1/`（K1・K2・G2・T1・T2）。結果は下の「BigQuery での確認」
+- フェーズ B（M10）で `dim_member` と、ファクト4つの `person_key` を足した。形（列の順番・名寄せの規則・semantic model）は C3 に合わせた（`models/marts/c3_mart/README.md` の「フェーズ B」）。
+  スターは CRM の staging（`stg_crm_members`・`stg_crm_member_devices`）を直接読む。G1・R1・R2 の SQL と結果は `models/marts/c4_mart/README.md` の「フェーズ B」
 
 ### K2・T1・T2 のための設計（cafenoctua/notes#124 の続き）
 
@@ -146,18 +148,19 @@ description は `persist_docs` で BigQuery に書き込まれ、Knowledge Catal
 - 書き方は Fusion の新しい書式。モデルの YAML（`models/marts/c1_star/_c1_star__models.yml`）に `semantic_model:` を書き、
   entity・dimension は列に、simple 指標はモデルの `metrics:` に置く。複数の semantic model にまたがる指標（ratio）はファイルの top-level の `metrics:`
 - `dim_date` は MetricFlow の time spine を兼ねる（`time_spine.standard_granularity_column: date_day`）
-- `dim_member` はフェーズ B（M10）で足す。`dim_product_scd2`（snapshot）には semantic model を置かず、`dim_product_version` に置いた（注文した時点のカテゴリは `fct_order_lines → dim_product_version` でたどる）
+- `dim_member` はフェーズ B（M10）で足した。`dim_product_scd2`（snapshot）には semantic model を置かず、`dim_product_version` に置いた（注文した時点のカテゴリは `fct_order_lines → dim_product_version` でたどる）
 
 | semantic model | primary entity | foreign entity（→ Graph のエッジ） | simple 指標 |
 |---|---|---|---|
 | `fct_order_lines` | `order_line` | `sales_order` → `fct_orders`、`product` → `dim_product`、`product_version` → `dim_product_version` | `order_line_count`、`quantity_total`、`quantity_not_cancelled`、`line_amount_total`、`line_amount_not_cancelled` |
-| `fct_orders` | `sales_order` | `session` → `fct_sessions`、`date_day`（`order_date`）→ `dim_date` | `order_count`、`order_count_not_cancelled`、`merchandise_amount_total`、`total_amount_total` |
+| `fct_orders` | `sales_order` | `session` → `fct_sessions`、`date_day`（`order_date`）→ `dim_date`、`person` → `dim_member` | `order_count`、`order_count_not_cancelled`、`merchandise_amount_total`、`total_amount_total` |
 | `fct_returns` | `return` | `sales_order` → `fct_orders`、`product` → `dim_product` | `return_count`、`return_quantity_total`、`refund_amount_total` |
 | `fct_sessions` | `session` | — | `session_count`、`purchase_session_count`、`page_view_total` |
 | `fct_item_views` | `item_view` | `product` → `dim_product`、`session` → `fct_sessions` | `item_view_count`、`item_view_device_count` |
 | `fct_category_device_activity` | `category_device` | — | `viewed_device_count`、`viewed_ordered_device_count`、`viewed_ordered_device_count_not_cancelled`、`viewed_ga4_purchased_device_count` |
 | `dim_product` | `product` | — | `product_count` |
 | `dim_product_version` | `product_version` | — | — |
+| `dim_member` | `person` | — | `person_count` |
 | `dim_date` | `date_day` | — | — |
 
 ratio 指標（MetricFlow にだけある。Graph には生成されない）: `quantity_per_order_not_cancelled`、`line_amount_per_order_not_cancelled`、`viewed_ordered_device_rate_not_cancelled`
@@ -202,7 +205,7 @@ $DBT parse                                  # Fusion で target/semantic_manifes
 
 `models/marts/c1_star/graph/c1_graph.sql`（と C4 の `models/marts/c4_mart/graph/c4_graph.sql`）は `scripts/gen_graph` の生成物。semantic model を変えたら作り直してコミットする。
 
-semantic manifest には C1 と C4 の semantic model が両方入っている。**`--include-semantic-models` で各グラフの9つを必ず指定する**
+semantic manifest には C1 と C4 の semantic model が両方入っている。**`--include-semantic-models` で各グラフの10個を必ず指定する**
 （指定しないと両方が1つの Graph に入ろうとして、ラベルの重複のエラーで止まる）。
 
 ```sh
@@ -210,8 +213,8 @@ cd dbt-gcp-enhance/dbt
 $DBT parse                                   # target/semantic_manifest.json を更新
 
 cd ../scripts/gen_graph
-C1=dim_date,dim_product,dim_product_version,fct_orders,fct_order_lines,fct_returns,fct_sessions,fct_item_views,fct_category_device_activity
-C4=c4_dim_date,c4_dim_product,c4_dim_product_version,c4_fct_orders,c4_fct_order_lines,c4_fct_returns,c4_fct_sessions,c4_fct_item_views,c4_fct_category_device_activity
+C1=dim_date,dim_product,dim_product_version,dim_member,fct_orders,fct_order_lines,fct_returns,fct_sessions,fct_item_views,fct_category_device_activity
+C4=c4_dim_date,c4_dim_product,c4_dim_product_version,c4_dim_member,c4_fct_orders,c4_fct_order_lines,c4_fct_returns,c4_fct_sessions,c4_fct_item_views,c4_fct_category_device_activity
 
 uv run gen-graph --manifest ../../dbt/target/semantic_manifest.json \
   --graph-name c1_graph --out ../../dbt/models/marts/c1_star/graph --include-semantic-models $C1
@@ -247,6 +250,7 @@ dim_product_version <─── fct_order_lines ───> fct_orders ───> 
                                 ^                                 │
                                 └──────────── fct_item_views ─────┘
 
+fct_orders ───> dim_member（フェーズ B。上の図では省いた）
 fct_category_device_activity（エッジなし）
 ```
 

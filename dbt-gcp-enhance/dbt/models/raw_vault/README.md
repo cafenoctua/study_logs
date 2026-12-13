@@ -3,6 +3,7 @@
 C2（Raw Vault の上に直接 Graph）と C3（Raw Vault → Information Mart）で共有する Raw Vault。M5（cafenoctua/notes#125）。
 フェーズ A の注文・商品（OMS・PIM）と、端末・セッション・イベント（GA4）。C3 は「すべての領域を Vault に通す」構成なので、GA4 も Vault に入れる。
 フェーズ B の会員（CRM）は M9（cafenoctua/notes#129）で足した（下の「会員（CRM）」）。
+C4（選択的 Vault）もフェーズ B（M10、cafenoctua/notes#130）から会員の部分（`hub_member`・`hub_device`・`link_member_device`・`sat_member`・`sal_member`）を読む。C4 のために Vault を複製はしていない（`models/marts/c4_mart/README.md`）。
 
 - [datavault4dbt](https://github.com/ScalefreeCOM/datavault4dbt) 2.4.0（`packages.yml`。2026-12 時点の最新）。dbt Fusion 2.0.14 で確認
 - 内部層なので contract は付けない。テストだけ
