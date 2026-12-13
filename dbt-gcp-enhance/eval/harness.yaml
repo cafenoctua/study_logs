@@ -119,9 +119,13 @@ configs:
 #   kc_off … Knowledge Catalog に dbt の意味がない。業務用語集も dbt のメタデータの取り込みもまだ作っていない
 #   kc_on  … 業務用語集（Terraform）と dbt のメタデータの取り込みを作ったあと
 # どちらもエージェント・問いの文は同じ。persist_docs で BigQuery に書いた dbt の description はどちらでも読める
+#   kc_import … kc_on と同じ KC の状態で、業務用語集の用語（名前と説明）をエージェントの glossary_terms に写す
+#               （BigQuery の画面の「Knowledge Catalog の用語集を取り込む」の再現。別のエージェント dbt-gcp-<構成>-kci を使う）
+#               kc_on で、列に紐づけた用語を API のエージェントが読んだ形跡がなかったため足した（cafenoctua/notes#137）
 # リクエストで KC を切り替える項目はないので、流す順番で分ける: kc_off を全部流す → KC を作る → kc_on を流す
+#   → agents-sync --stage kc_import → kc_import を流す
 # gemini-run は流す前に下の knowledge_catalog の状態を確かめ、段階と合わなければ止める
-stages: [kc_off, kc_on]
+stages: [kc_off, kc_on, kc_import]
 
 # 段階の確かめに使う Knowledge Catalog のリソース（Terraform の値と揃える）
 knowledge_catalog:

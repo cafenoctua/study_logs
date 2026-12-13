@@ -75,3 +75,26 @@ def test_permission_error_is_raised():
     session = FakeSession({GL: [FakeResponse(403, {"error": "denied"})]})
     with pytest.raises(RuntimeError, match="403"):
         DataplexKcChecker("p", KcSettings(), session=session).observe()
+
+
+def test_glossary_terms_reads_names_and_descriptions():
+    gl = "projects/test-proj/locations/global/glossaries/dbt-gcp-business"
+    session = FakeSession(
+        {
+            f"{gl}/terms": [
+                FakeResponse(200, {"terms": [{"name": "t2", "displayName": "売上", "description": " 明細金額の合計。\n"}], "nextPageToken": "n"}),
+                FakeResponse(200, {"terms": [{"name": "t1", "displayName": "CVR", "description": "購入者 / 閲覧者"}]}),
+            ]
+        }
+    )
+    checker = DataplexKcChecker("test-proj", KcSettings(), session=session)
+    assert checker.glossary_terms() == [
+        {"display_name": "CVR", "description": "購入者 / 閲覧者"},
+        {"display_name": "売上", "description": "明細金額の合計。"},
+    ]
+
+
+def test_glossary_terms_empty_when_glossary_missing():
+    gl = "projects/test-proj/locations/global/glossaries/dbt-gcp-business"
+    checker = DataplexKcChecker("test-proj", KcSettings(), session=FakeSession({f"{gl}/terms": [FakeResponse(404, {})]}))
+    assert checker.glossary_terms() == []
