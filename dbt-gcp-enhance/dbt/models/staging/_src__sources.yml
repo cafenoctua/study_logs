@@ -19,8 +19,8 @@ sources:
       - name: crm_members
         description: CRM の会員（フェーズ B で投入）。1行 = 1会員 ID
         config:
-          enabled: "{{ var('phase_b', false) }}"
+          enabled: "{{ var('phase_b', true) }}"
       - name: crm_member_devices
         description: CRM の会員と端末の紐づけ（フェーズ B で投入）
         config:
-          enabled: "{{ var('phase_b', false) }}"
+          enabled: "{{ var('phase_b', true) }}"

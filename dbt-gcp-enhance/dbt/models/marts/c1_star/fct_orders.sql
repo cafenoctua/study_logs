@@ -20,11 +20,31 @@ ga4_purchases as (
     where event_name = 'purchase'
       and transaction_id is not null
     group by transaction_id
+),
+
+-- 端末の人物: 端末に紐づくすべての会員 ID（stg_crm_member_devices）の代表（dim_member と同じ組み方）。linked_at では絞らない
+-- 1端末が複数の人物に紐づいたときは代表の会員 ID の小さいほう（このデータでは 0 件）
+member_persons as (
+    select
+        member_id,
+        first_value(member_id) over (
+            partition by coalesce(email_hash, concat('member_id:', member_id))
+            order by registered_at, member_id
+        ) as person_key
+    from {{ ref('stg_crm_members') }}
+),
+
+device_persons as (
+    select d.user_pseudo_id, min(p.person_key) as person_key
+    from {{ ref('stg_crm_member_devices') }} as d
+    inner join member_persons as p using (member_id)
+    group by d.user_pseudo_id
 )
 
 select
     o.order_id,
     o.user_pseudo_id,
+    dp.person_key,
     p.session_key,
     o.ordered_at,
     o.order_date,
@@ -40,3 +60,4 @@ select
 from orders as o
 left join lines as l using (order_id)
 left join ga4_purchases as p on p.transaction_id = o.order_id
+left join device_persons as dp using (user_pseudo_id)

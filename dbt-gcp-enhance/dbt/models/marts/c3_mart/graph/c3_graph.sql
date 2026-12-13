@@ -14,6 +14,14 @@ NODE TABLES (
       is_weekend OPTIONS(description="土日か"),
       date_day AS calendar_date OPTIONS(description="日付")
     ),
+  {{ ref('c3_dim_member') }} AS dim_member
+    KEY (person_key)
+    LABEL dim_member PROPERTIES (
+      person_key OPTIONS(description="人物のキー（代表の会員 ID。同じ email_hash の会員 ID のうち registered_at が最も早いもの）"),
+      member_rank OPTIONS(description="代表の会員 ID の会員ランク（bronze / silver / gold / platinum）"),
+      registered_at OPTIONS(description="代表の会員 ID の会員登録の時刻（UTC）"),
+      MEASURE(COUNT(DISTINCT person_key)) AS person_count OPTIONS(description="人物の数（person_key の重複なしの数）")
+    ),
   {{ ref('c3_dim_product') }} AS dim_product
     KEY (product_id)
     LABEL dim_product PROPERTIES (
@@ -82,6 +90,7 @@ NODE TABLES (
     KEY (order_id)
     LABEL fct_orders PROPERTIES (
       order_id OPTIONS(description="注文 ID。GA4 の transaction_id と同じ値（計測漏れの注文は GA4 にない ID）"),
+      person_key OPTIONS(description="注文した端末の人物（dim_member）。会員に紐づいていない端末は NULL"),
       session_key OPTIONS(description="購入した GA4 のセッション（fct_sessions）。計測漏れの注文は NULL"),
       order_date OPTIONS(description="注文日（America/Los_Angeles）。dim_date の date_day"),
       user_pseudo_id OPTIONS(description="注文した端末の ID（GA4 の user_pseudo_id）"),
@@ -103,6 +112,7 @@ NODE TABLES (
       product_id OPTIONS(description="商品 ID（dim_product）"),
       order_line_id OPTIONS(description="返品した明細（fct_order_lines）"),
       user_pseudo_id OPTIONS(description="注文した端末の ID"),
+      person_key OPTIONS(description="注文した端末の人物（dim_member の person_key）。会員に紐づいていない端末は NULL"),
       return_date OPTIONS(description="返品日（America/Los_Angeles）。dim_date の date_day"),
       refund_amount,
       return_quantity,
@@ -115,6 +125,7 @@ NODE TABLES (
     LABEL fct_sessions PROPERTIES (
       session_key OPTIONS(description="セッションのキー"),
       user_pseudo_id OPTIONS(description="端末の ID"),
+      person_key OPTIONS(description="端末の人物（dim_member の person_key）。会員に紐づいていない端末は NULL"),
       session_date OPTIONS(description="セッションの日付（America/Los_Angeles）。dim_date の date_day"),
       has_purchase OPTIONS(description="purchase があったか"),
       device_category OPTIONS(description="端末の種類"),
@@ -153,6 +164,11 @@ EDGE TABLES (
     SOURCE KEY (order_line_id) REFERENCES fct_order_lines (order_line_id)
     DESTINATION KEY (product_version_key) REFERENCES dim_product_version (product_version_key)
     LABEL fct_order_lines_to_dim_product_version NO PROPERTIES,
+  {{ ref('c3_fct_orders') }} AS fct_orders_to_dim_member
+    KEY (order_id)
+    SOURCE KEY (order_id) REFERENCES fct_orders (order_id)
+    DESTINATION KEY (person_key) REFERENCES dim_member (person_key)
+    LABEL fct_orders_to_dim_member NO PROPERTIES,
   {{ ref('c3_fct_orders') }} AS fct_orders_to_fct_sessions
     KEY (order_id)
     SOURCE KEY (order_id) REFERENCES fct_orders (order_id)

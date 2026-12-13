@@ -14,8 +14,10 @@ vars:
   # GA4 サンプルの期間（events_YYYYMMDD の _TABLE_SUFFIX）
   ga4_start_suffix: "20201101"
   ga4_end_suffix: "20210131"
-  # フェーズ B（CRM の投入後）に true にする: dbt build --vars '{phase_b: true}'
-  phase_b: false
+  # フェーズ B（CRM の投入後）は true。M9（cafenoctua/notes#129）で CRM を投入したので既定を true にした
+  # （Fusion は下の +enabled の var() にここの値を渡さないので、var('phase_b', true) の既定も true にしている）
+  # Raw Vault の会員・C2 の会員のノード・C3 の dim_member と person_key は CRM を前提にするので、false では parse できない
+  phase_b: true
   # dbt が書いてよいデータセット。Terraform の sa-dbt に dataEditor を渡したものだけ。
   # ここにないデータセットを schema に指定すると parse の時点で落ちる（macros/generate_schema_name.sql）
   allowed_datasets: [c1_star, raw_vault, c2_graph, c3_mart, c4_mart]
@@ -37,7 +39,7 @@ models:
         # GA4 の展開は毎回スキャンすると高いので、テーブルにしておく
         +materialized: table
       crm:
-        +enabled: "{{ var('phase_b', false) }}"
+        +enabled: "{{ var('phase_b', true) }}"
     marts:
       c1_star:
         # C0/C1 で共有するスター（公開層）。contract を enforced にする

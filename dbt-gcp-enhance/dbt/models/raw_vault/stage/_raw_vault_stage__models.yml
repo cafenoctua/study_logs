@@ -193,3 +193,31 @@ models:
         description: セッションのハッシュキー（user_pseudo_id・ga_session_id）
       - name: hk_order_session_l
         description: 注文とセッションの組のハッシュキー（transaction_id・user_pseudo_id・ga_session_id）
+
+  - name: stg_dv_crm_members
+    description: "Raw Vault の stage。grain: 1行 = 1会員 ID（stg_crm_members）。hub_member・sat_member のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: 会員の registered_at
+      - name: rsrc
+        description: ソースのテーブル（src.crm_members）
+      - name: hk_member_h
+        description: 会員のハッシュキー（member_id）
+      - name: hd_member_s
+        description: sat_member の属性のハッシュ
+
+  - name: stg_dv_crm_member_devices
+    description: "Raw Vault の stage。grain: 1行 = 1会員 × 1端末（stg_crm_member_devices）。hub_member・hub_device・link_member_device・sat_member_device のハッシュを付けたもの"
+    columns:
+      - name: ldts
+        description: 紐づけの linked_at
+      - name: rsrc
+        description: ソースのテーブル（src.crm_member_devices）
+      - name: hk_member_h
+        description: 会員のハッシュキー（member_id）
+      - name: hk_device_h
+        description: 端末のハッシュキー（user_pseudo_id）
+      - name: hk_member_device_l
+        description: 会員と端末の組のハッシュキー（member_id・user_pseudo_id）
+      - name: hd_member_device_s
+        description: sat_member_device の属性（linked_at）のハッシュ

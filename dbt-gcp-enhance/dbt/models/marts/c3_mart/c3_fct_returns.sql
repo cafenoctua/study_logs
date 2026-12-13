@@ -1,4 +1,4 @@
--- 返品。nh_link_return（1行 = 1返品）に注文・商品の ID を付け、端末は c3_fct_orders から引く
+-- 返品。nh_link_return（1行 = 1返品）に注文・商品の ID を付け、端末・人物は c3_fct_orders から引く
 -- order_line_id（order_id-line_number）・return_date（returned_at の America/Los_Angeles の日付）は staging と同じ式
 with returns as (
     select
@@ -15,7 +15,7 @@ with returns as (
 ),
 
 orders as (
-    select order_id, user_pseudo_id from {{ ref('c3_fct_orders') }}
+    select order_id, user_pseudo_id, person_key from {{ ref('c3_fct_orders') }}
 )
 
 select
@@ -24,6 +24,7 @@ select
     r.order_id,
     r.product_id,
     o.user_pseudo_id,
+    o.person_key,
     r.returned_at,
     date(r.returned_at, 'America/Los_Angeles') as return_date,
     r.return_quantity,

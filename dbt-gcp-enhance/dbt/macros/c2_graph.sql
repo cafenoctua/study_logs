@@ -7,8 +7,9 @@
   - 渡したノードの NODE TABLES と、両端のノードがどちらも渡したノードにあるエッジの EDGE TABLES を返す
   - GRAPH_EXPAND は、ノードのテーブルかエッジのテーブルが 10 を超える Graph を受け付けない
     （Property graph has 16 node tables, which exceeds the maximum of 10 / ... 11 valid edge tables, which exceeds the maximum of 10）。
-    すべてを持つ c2_graph（GQL 用）と、GRAPH_EXPAND 用の 10 以下の Graph（c2_graph_orders・c2_graph_ga4）を、同じ定義から作るため
+    すべてを持つ c2_graph（GQL 用）と、GRAPH_EXPAND 用の 10 以下の Graph（c2_graph_orders・c2_graph_ga4・c2_graph_members）を、同じ定義から作るため
   - エッジは多対一。エッジのテーブルは多の側のノードと同じテーブルで、SOURCE が多の側、DESTINATION が一の側
+  - sal_member（Same-As Link）から hub_member へは2本（本人 = hk_member_h、代表 = hk_master_member_h）。GQL ではエッジのラベルで区別する
 #}
 {% macro c2_graph_definition(node_names) -%}
 {%- set edges = [
@@ -29,7 +30,13 @@
     ['sat_order_line_history_to_link_order_product', 'sat_order_line_history', 'link_order_product'],
     ['sat_product_history_to_hub_product', 'sat_product_history', 'hub_product'],
     ['sat_product_state_history_to_hub_product', 'sat_product_state_history', 'hub_product'],
-    ['session_attributes_to_hub_session', 'session_attributes', 'hub_session']
+    ['session_attributes_to_hub_session', 'session_attributes', 'hub_session'],
+    ['link_member_device_to_hub_member', 'link_member_device', 'hub_member'],
+    ['link_member_device_to_hub_device', 'link_member_device', 'hub_device'],
+    ['sal_member_to_hub_member', 'sal_member', 'hub_member'],
+    ['sal_member_to_master_hub_member', 'sal_member', 'hub_member'],
+    ['sat_member_history_to_hub_member', 'sat_member_history', 'hub_member'],
+    ['sat_member_device_history_to_link_member_device', 'sat_member_device_history', 'link_member_device']
 ] -%}
 NODE TABLES (
 {%- for name in node_names %}
@@ -254,6 +261,55 @@ EDGE TABLES (
       traffic_source OPTIONS(description="event_at の順で最初の NULL でない traffic_source"),
       traffic_medium OPTIONS(description="event_at の順で最初の NULL でない traffic_medium")
     )
+{%- elif name == 'hub_member' %}
+  {{ ref('hub_member') }} AS hub_member
+    KEY (hk_member_h)
+    LABEL hub_member PROPERTIES (
+      hk_member_h OPTIONS(description="会員のハッシュキー"),
+      member_id OPTIONS(description="会員 ID（CRM の member_id）"),
+      ldts OPTIONS(description="その会員 ID が最初に現れた行の時刻"),
+      rsrc OPTIONS(description="その会員 ID が最初に現れたソースのテーブル"),
+      MEASURE(COUNT(hk_member_h)) AS member_count OPTIONS(description="hub_member の行の数（会員 ID の数）")
+    )
+{%- elif name == 'link_member_device' %}
+  {{ ref('link_member_device') }} AS link_member_device
+    KEY (hk_member_device_l)
+    LABEL link_member_device PROPERTIES (
+      hk_member_device_l OPTIONS(description="会員 × 端末のハッシュキー"),
+      hk_member_h OPTIONS(description="会員のハッシュキー（hub_member）"),
+      hk_device_h OPTIONS(description="端末のハッシュキー（hub_device）"),
+      ldts OPTIONS(description="その組の linked_at（紐づけが判明した時刻）"),
+      MEASURE(COUNT(hk_member_device_l)) AS member_device_count OPTIONS(description="link_member_device の行の数（会員 × 端末の組の数）")
+    )
+{%- elif name == 'sal_member' %}
+  {{ ref('sal_member') }} AS sal_member
+    KEY (hk_member_sal)
+    LABEL sal_member PROPERTIES (
+      hk_member_sal OPTIONS(description="会員 ID と代表の会員 ID の組のハッシュキー"),
+      hk_member_h OPTIONS(description="会員のハッシュキー（hub_member。エッジ sal_member_to_hub_member）"),
+      hk_master_member_h OPTIONS(description="代表の会員のハッシュキー（hub_member。エッジ sal_member_to_master_hub_member）。同じ email_hash の会員 ID のうち registered_at が最も早いもの。代表は自分自身を指す"),
+      ldts OPTIONS(description="本人と代表の sat_member の ldts の遅いほう")
+    )
+{%- elif name == 'sat_member_history' %}
+  {{ ref('c2_sat_member_history') }} AS sat_member_history
+    KEY (hk_member_h, ldts)
+    LABEL sat_member_history PROPERTIES (
+      hk_member_h OPTIONS(description="会員のハッシュキー（hub_member）"),
+      ldts OPTIONS(description="その行の内容が届いた時刻（CRM の registered_at）"),
+      ledts OPTIONS(description="同じ会員 ID の次の行の ldts。最新の行は NULL"),
+      email_hash OPTIONS(description="メールアドレスのハッシュ（CRM の email_hash）"),
+      member_rank OPTIONS(description="会員ランク（bronze・silver・gold・platinum）"),
+      registered_at OPTIONS(description="会員登録の時刻（UTC）")
+    )
+{%- elif name == 'sat_member_device_history' %}
+  {{ ref('c2_sat_member_device_history') }} AS sat_member_device_history
+    KEY (hk_member_device_l, ldts)
+    LABEL sat_member_device_history PROPERTIES (
+      hk_member_device_l OPTIONS(description="会員 × 端末のハッシュキー（link_member_device）"),
+      ldts OPTIONS(description="その行の内容が届いた時刻（CRM の linked_at）"),
+      ledts OPTIONS(description="同じ組の次の行の ldts。最新の行は NULL"),
+      linked_at OPTIONS(description="紐づけが判明した時刻（UTC。CRM の linked_at）")
+    )
 {%- else %}
 {{ exceptions.raise_compiler_error('c2_graph_node: unknown node ' ~ name) }}
 {%- endif %}
@@ -369,6 +425,42 @@ EDGE TABLES (
     SOURCE KEY (hk_session_h) REFERENCES session_attributes (hk_session_h)
     DESTINATION KEY (hk_session_h) REFERENCES hub_session (hk_session_h)
     LABEL session_attributes_to_hub_session NO PROPERTIES
+{%- elif name == 'link_member_device_to_hub_member' %}
+  {{ ref('link_member_device') }} AS link_member_device_to_hub_member
+    KEY (hk_member_device_l)
+    SOURCE KEY (hk_member_device_l) REFERENCES link_member_device (hk_member_device_l)
+    DESTINATION KEY (hk_member_h) REFERENCES hub_member (hk_member_h)
+    LABEL link_member_device_to_hub_member NO PROPERTIES
+{%- elif name == 'link_member_device_to_hub_device' %}
+  {{ ref('link_member_device') }} AS link_member_device_to_hub_device
+    KEY (hk_member_device_l)
+    SOURCE KEY (hk_member_device_l) REFERENCES link_member_device (hk_member_device_l)
+    DESTINATION KEY (hk_device_h) REFERENCES hub_device (hk_device_h)
+    LABEL link_member_device_to_hub_device NO PROPERTIES
+{%- elif name == 'sal_member_to_hub_member' %}
+  {{ ref('sal_member') }} AS sal_member_to_hub_member
+    KEY (hk_member_sal)
+    SOURCE KEY (hk_member_sal) REFERENCES sal_member (hk_member_sal)
+    DESTINATION KEY (hk_member_h) REFERENCES hub_member (hk_member_h)
+    LABEL sal_member_to_hub_member NO PROPERTIES
+{%- elif name == 'sal_member_to_master_hub_member' %}
+  {{ ref('sal_member') }} AS sal_member_to_master_hub_member
+    KEY (hk_member_sal)
+    SOURCE KEY (hk_member_sal) REFERENCES sal_member (hk_member_sal)
+    DESTINATION KEY (hk_master_member_h) REFERENCES hub_member (hk_member_h)
+    LABEL sal_member_to_master_hub_member NO PROPERTIES
+{%- elif name == 'sat_member_history_to_hub_member' %}
+  {{ ref('c2_sat_member_history') }} AS sat_member_history_to_hub_member
+    KEY (hk_member_h, ldts)
+    SOURCE KEY (hk_member_h, ldts) REFERENCES sat_member_history (hk_member_h, ldts)
+    DESTINATION KEY (hk_member_h) REFERENCES hub_member (hk_member_h)
+    LABEL sat_member_history_to_hub_member NO PROPERTIES
+{%- elif name == 'sat_member_device_history_to_link_member_device' %}
+  {{ ref('c2_sat_member_device_history') }} AS sat_member_device_history_to_link_member_device
+    KEY (hk_member_device_l, ldts)
+    SOURCE KEY (hk_member_device_l, ldts) REFERENCES sat_member_device_history (hk_member_device_l, ldts)
+    DESTINATION KEY (hk_member_device_l) REFERENCES link_member_device (hk_member_device_l)
+    LABEL sat_member_device_history_to_link_member_device NO PROPERTIES
 {%- else %}
 {{ exceptions.raise_compiler_error('c2_graph_edge: unknown edge ' ~ name) }}
 {%- endif %}

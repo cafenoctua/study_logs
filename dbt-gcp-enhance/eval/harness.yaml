@@ -42,8 +42,8 @@ prompt_template: |-
 # 採点では、回答 SQL がここにないテーブル・Graph を参照したら「混入」として誤答とは別に記録する（正答率から外す）
 #   measures: true の構成だけ MEASURE( / AGG( を使ってよい。GRAPH_TABLE / GRAPH_EXPAND は property_graphs がある構成だけ
 # テーブルは `dataset.table`、Graph は `dataset.graph`（プロジェクトは --project）
-# 公開層の Mart は C0・C1・C3・C4 で同じ9テーブル（テーブル名も同じ。データセットだけが違う）
-# フェーズ B（M9・M10）で会員のテーブルを足す
+# 公開層の Mart は C0・C1・C3・C4 で同じ10テーブル（テーブル名も同じ。データセットだけが違う）
+# フェーズ B で会員のテーブル（dim_member）を足した（C2・C3 は M9、C0・C1・C4 は M10）
 configs:
   C0:   # スター + 素の SQL（Graph なし）。C1 と同じ c1_star の Mart
     tables:
@@ -56,6 +56,7 @@ configs:
       - c1_star.dim_product
       - c1_star.dim_product_version
       - c1_star.dim_date
+      - c1_star.dim_member      # フェーズ B（cafenoctua/notes#130）
     property_graphs: []
     measures: false
   C1:   # スター + Measures
@@ -69,6 +70,7 @@ configs:
       - c1_star.dim_product
       - c1_star.dim_product_version
       - c1_star.dim_date
+      - c1_star.dim_member      # フェーズ B（cafenoctua/notes#130）
     property_graphs:
       - c1_star.c1_graph
     measures: true
@@ -81,10 +83,13 @@ configs:
       - c2_graph.c2_sat_product_history
       - c2_graph.c2_sat_product_state_history
       - c2_graph.c2_session_attributes
+      - c2_graph.c2_sat_member_history          # フェーズ B（cafenoctua/notes#129）
+      - c2_graph.c2_sat_member_device_history   # フェーズ B
     property_graphs:
       - c2_graph.c2_graph
       - c2_graph.c2_graph_orders
       - c2_graph.c2_graph_ga4
+      - c2_graph.c2_graph_members               # フェーズ B。会員の部分（GRAPH_EXPAND 用）
     measures: true      # C2 の Graph にも生の列の COUNT・SUM の Measures がある
   C3:   # Raw Vault → Information Mart + Measures + Graph
     tables:
@@ -97,6 +102,7 @@ configs:
       - c3_mart.dim_product
       - c3_mart.dim_product_version
       - c3_mart.dim_date
+      - c3_mart.dim_member      # フェーズ B（cafenoctua/notes#129）
     property_graphs:
       - c3_mart.c3_graph
     measures: true
@@ -111,6 +117,7 @@ configs:
       - c4_mart.dim_product
       - c4_mart.dim_product_version
       - c4_mart.dim_date
+      - c4_mart.dim_member      # フェーズ B（cafenoctua/notes#130）
     property_graphs:
       - c4_mart.c4_graph
     measures: true

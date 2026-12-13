@@ -1,5 +1,5 @@
 -- 注文明細。link_order_product + sat_order_line（明細ごとに ldts が最大の行）
--- 注文の端末・時刻・キャンセルは c3_fct_orders、版は c3_dim_product_version（valid_from <= ordered_at < valid_to）から引く
+-- 注文の端末・人物・時刻・キャンセルは c3_fct_orders、版は c3_dim_product_version（valid_from <= ordered_at < valid_to）から引く
 with lines as (
     select
         o.order_id,
@@ -16,7 +16,7 @@ with lines as (
 ),
 
 orders as (
-    select order_id, user_pseudo_id, ordered_at, order_date, is_cancelled
+    select order_id, user_pseudo_id, person_key, ordered_at, order_date, is_cancelled
     from {{ ref('c3_fct_orders') }}
 ),
 
@@ -34,6 +34,7 @@ select
     l.product_id,
     v.product_version_key,
     o.user_pseudo_id,
+    o.person_key,
     o.ordered_at,
     o.order_date,
     o.is_cancelled,

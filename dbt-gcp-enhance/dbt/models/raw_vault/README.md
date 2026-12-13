@@ -1,12 +1,14 @@
 # Raw Vault（`raw_vault`）
 
 C2（Raw Vault の上に直接 Graph）と C3（Raw Vault → Information Mart）で共有する Raw Vault。M5（cafenoctua/notes#125）。
-フェーズ A の注文・商品（OMS・PIM）と、端末・セッション・イベント（GA4）。C3 は「すべての領域を Vault に通す」構成なので、GA4 も Vault に入れる。会員（CRM）はフェーズ B（cafenoctua/notes#129）で足す。
+フェーズ A の注文・商品（OMS・PIM）と、端末・セッション・イベント（GA4）。C3 は「すべての領域を Vault に通す」構成なので、GA4 も Vault に入れる。
+フェーズ B の会員（CRM）は M9（cafenoctua/notes#129）で足した（下の「会員（CRM）」）。
+C4（選択的 Vault）もフェーズ B（M10、cafenoctua/notes#130）から会員の部分（`hub_member`・`hub_device`・`link_member_device`・`sat_member`・`sal_member`）を読む。C4 のために Vault を複製はしていない（`models/marts/c4_mart/README.md`）。
 
 - [datavault4dbt](https://github.com/ScalefreeCOM/datavault4dbt) 2.4.0（`packages.yml`。2026-12 時点の最新）。dbt Fusion 2.0.14 で確認
 - 内部層なので contract は付けない。テストだけ
 - 置き場所はすべて `raw_vault`（モデルの `config(schema='raw_vault')`）。タグは `raw_vault`
-- 入力は c1_star の staging（`stg_oms_*`・`stg_pim_*`・`stg_ga4_*`）。`src` と GA4 は staging を通して読む（GA4 の staging は c1_star にテーブルとしてあるので、公開データセットを読み直さない）
+- 入力は c1_star の staging（`stg_oms_*`・`stg_pim_*`・`stg_ga4_*`・`stg_crm_*`）。`src` と GA4 は staging を通して読む（GA4 の staging は c1_star にテーブルとしてあるので、公開データセットを読み直さない）
 
 ```sh
 cd dbt-gcp-enhance/dbt
@@ -43,14 +45,22 @@ GA4（端末・セッション・イベント）
                           ^
                           │
                  nh_link_ga4_event_item ──────────────────────────────────────> hub_product
+
+会員（CRM。フェーズ B）
+
+   sat_member ──> hub_member <── link_member_device ──> hub_device
+                   ^      ^             ^
+     （本人）      │      │（代表）      │
+                   sal_member      sat_member_device（linked_at）
 ```
 
 | モデル | 種類 | grain（1行 =） | 入力（stage） |
 |---|---|---|---|
 | `hub_order` | Hub | 1注文 ID | 注文・明細・返品、GA4 の transaction_id |
 | `hub_product` | Hub | 1商品 ID | PIM の商品・履歴、OMS の明細・返品、GA4 の items の item_id |
-| `hub_device` | Hub | 1端末（`user_pseudo_id`） | 注文、GA4 のイベント |
+| `hub_device` | Hub | 1端末（`user_pseudo_id`） | 注文、GA4 のイベント、CRM の会員と端末の紐づけ |
 | `hub_session` | Hub | 1セッション（`user_pseudo_id` × `ga_session_id`） | GA4 のセッション |
+| `hub_member` | Hub | 1会員 ID（`member_id`） | CRM の会員、会員と端末の紐づけ |
 | `link_order_product` | Link | 1明細（注文 × 商品 × `line_number`） | 明細 |
 | `link_order_device` | Link | 1注文 × 注文した端末 | 注文 |
 | `nh_link_return` | non-historized link | 1返品 | 返品 |
@@ -58,10 +68,14 @@ GA4（端末・セッション・イベント）
 | `link_order_session` | Link | GA4 で transaction_id が現れた注文 × セッションの組 | GA4 の transaction_id があるイベント |
 | `nh_link_ga4_event` | non-historized link | 1イベント（端末・セッションと GA4 の値） | GA4 のイベント |
 | `nh_link_ga4_event_item` | non-historized link | 1イベントの items の1要素（イベント・商品と GA4 の値） | GA4 のイベントの items |
+| `link_member_device` | Link | 1会員 ID × 1端末 | CRM の会員と端末の紐づけ |
+| `sal_member` | Same-As Link（手書き。table） | 1会員 ID と、その代表の会員 ID | `hub_member`・`sat_member`（Raw Vault） |
 | `sat_order` | Satellite（`hub_order`） | 1注文 × 届いた時点 | 注文 |
 | `sat_order_line` | Satellite（`link_order_product`） | 1明細 × 届いた時点 | 明細 |
 | `sat_product` | Satellite（`hub_product`） | PIM の履歴の届いた1行（版 × 届いた時点） | PIM の履歴 |
 | `sat_product_state` | Satellite（`hub_product`） | 1商品 × 届いた時点 | PIM の商品（`pim_products`） |
+| `sat_member` | Satellite（`hub_member`） | 1会員 ID × 届いた時点 | CRM の会員 |
+| `sat_member_device` | Satellite（`link_member_device`） | 1会員 × 1端末 × 届いた時点（`linked_at`） | CRM の会員と端末の紐づけ |
 
 stage（`stage/`。view）
 
@@ -80,6 +94,8 @@ stage（`stage/`。view）
 | `stg_dv_ga4_item_ids` | `stg_dv_ga4_item_ids_prep` | `hk_product_h` |
 | `stg_dv_ga4_purchases_prep` | `stg_ga4_events` の `transaction_id` があるイベント | （Hub・Link に NULL を入れないために絞るだけ） |
 | `stg_dv_ga4_purchases` | `stg_dv_ga4_purchases_prep` | `hk_order_h`・`hk_session_h`・`hk_order_session_l` |
+| `stg_dv_crm_members` | `stg_crm_members` | `hk_member_h`・`hd_member_s` |
+| `stg_dv_crm_member_devices` | `stg_crm_member_devices` | `hk_member_h`・`hk_device_h`・`hk_member_device_l`・`hd_member_device_s` |
 
 ## 決めたこと
 
@@ -92,7 +108,7 @@ stage（`stage/`。view）
 - `hk_order_product_l` は `order_id`・`product_id`・`line_number` の順。明細の stage と返品の stage で同じ列・同じ順にしてあるので、返品から明細を指せる
 - ldts（load date timestamp）は、ソースで行ができた・届いた時刻にした
   - ダミーは一度に投入するので、本当の取り込みの時刻を使うと全行が同じ時刻になり、あとから届いた訂正を ldts で区別できない。取り込みの時刻の代わりに、ソースの時刻で「届いた順」を表す
-  - 注文 `ordered_at`、明細 注文の `ordered_at`、返品 `returned_at`、PIM の商品 `updated_at`、PIM の履歴 `recorded_at`、GA4 のイベント・items `event_at`、GA4 のセッション 最初のイベントの `event_at`（`session_start_at`）
+  - 注文 `ordered_at`、明細 注文の `ordered_at`、返品 `returned_at`、PIM の商品 `updated_at`、PIM の履歴 `recorded_at`、GA4 のイベント・items `event_at`、GA4 のセッション 最初のイベントの `event_at`（`session_start_at`）、CRM の会員 `registered_at`、CRM の紐づけ `linked_at`
   - `dim_product_scd2`（snapshot）の `updated_at: recorded_at` と同じ考え方
   - 決定的なので、作り直しても同じ ldts になる（`current_timestamp()` を使わない）
 - rsrc は source のテーブル名（`src.oms_orders`、GA4 は `ga4.events`）の固定値
@@ -142,10 +158,45 @@ stage（`stage/`。view）
 ### Hub と Link
 
 - Hub は、そのビジネスキーが現れるソースすべてから積む（例: `hub_product` は PIM の商品・履歴と OMS の明細・返品）。Link の外部キーが必ず Hub にあるようにするため。ldts と rsrc は最初に現れた行のもの
-- `hub_device` は OMS の注文と GA4 のイベントから積む。フェーズ B で CRM の端末を足す
+- `hub_device` は OMS の注文、GA4 のイベント、CRM の会員と端末の紐づけから積む（CRM はフェーズ B で source_models に足しただけ）
 - 明細は `link_order_product` に `line_number` を dependent child key として持たせた（ハッシュの入力にも入れ、列としても持つ）。同じ注文に同じ商品の明細が複数あっても1行ずつになる
 - 返品は起きたら変わらない出来事なので、Satellite に分けずに non-historized link（`nh_link_return`）にした。返品した明細を指す `hk_order_product_l` も持つ
 - ghost record（未知・誤りのダミー行）は作らない（stage の `enable_ghost_records: false`）。PIT を作らないので要らず、Hub・Satellite の件数がソースとそのまま合う
+
+### 会員（CRM。フェーズ B、M9 = cafenoctua/notes#129）
+
+今ある Hub・Link・Satellite は変えずに、`hub_device` の source_models に CRM の紐づけの stage を足し、次を足した。
+
+- `hub_member`（ビジネスキー `member_id`）・`sat_member`（`email_hash`・`member_rank`・`registered_at`。ldts は `registered_at`）
+- `link_member_device`（会員 × 端末）と、その Satellite `sat_member_device`（`linked_at`）
+- `sal_member`（Same-As Link。下）
+
+`hub_device` は incremental のまま流した（作り直していない）。CRM の端末はすべて GA4 にもあるので新しいキーは入らず、どの端末の ldts・rsrc も変わらない（270,154 端末、rsrc が `src.crm_member_devices` の行 0）。
+- `linked_at` が `hub_device` の ldts より前の紐づけは 0、同じ時刻の紐づけは 64,340（あとから判明したものでない紐づけの `linked_at` は、端末の最初のイベントの時刻）
+- なので `--full-refresh` で作り直しても ldts は変わらないが、同じ時刻の端末の rsrc が `ga4.events` と `src.crm_member_devices` のどちらになるかは決まらない（注文と GA4 の purchase が同じ時刻のときと同じ。上の「ハッシュ・ldts・rsrc」）
+
+#### あとから判明する紐づけ（`linked_at`）
+
+- 紐づけが判明した時刻は、Link の ldts と `sat_member_device.linked_at` に持つ。Link は「その組がいつ分かったか」を ldts で持つだけで、紐づけを `linked_at` で切ることはしない
+  - 「紐づけを過去の行動にさかのぼって効かせるか」は業務の規則なので、Raw Vault では決めない。C3 の Mart（`person_key`）は、`linked_at` によらずすべての紐づけを使う（問いの「人物」の定義と同じ）
+  - `linked_at` で絞りたい使い方（その時点で分かっていた紐づけだけを見る）は、`sat_member_device` を JOIN すれば書ける
+- `linked_at` が端末の最後のイベントより後の紐づけ（あとから判明した紐づけ）は 17,203 / 81,587
+- datavault4dbt の `eff_sat_v0`（Effectivity Satellite）は使わなかった。`eff_sat_v0` は「その Link が各ロードで届いたか（`is_active`）」を追うもので、`linked_at` のような属性は持たない。
+  ダミーは一度に投入するので、すべての Link がずっと有効になるだけ。`linked_at` は Link の Satellite（`sat_member_device`）の属性にした
+
+#### Same-As Link（`sal_member`）
+
+datavault4dbt には SAL のマクロがないので手で書いた（`sal_member.sql`。ハッシュは datavault4dbt の `hash` マクロ）。
+
+- 1行 = 1会員 ID。列は `hk_member_sal`・`hk_member_h`（本人）・`hk_master_member_h`（代表）・`ldts`・`rsrc`
+- 代表（master）の決め方: 同じ `email_hash` を持つ会員 ID の中で、`registered_at` が最も早い会員 ID。同時刻なら `member_id` の小さいほう
+  - 代表は自分自身を指す行も持つ。どの会員 ID からも `hk_master_member_h` を1回引けば人物に届く（代表かどうかで場合分けしなくてよい）
+  - `email_hash` が NULL の会員 ID は、ほかとまとめず自分自身を代表にする（このデータでは 0 件）
+  - 「最初に登録した会員 ID を代表にする」は、CRM の生成の決め方（`scripts/data/40_crm.sql` の `is_primary_member`）と同じ。正解の人物（`truth.gen_crm_members`）と突き合わせて、54,991 会員 ID すべてで代表が一致し、1つの代表に2人物が混ざることも、1人物が2つの代表に分かれることもない
+- ldts は、本人と代表の `sat_member` の ldts の遅いほう（その組が分かった時刻）
+- materialization は `table`（毎回作り直す）。あとから届いた会員 ID のほうが `registered_at` が早いと代表が入れ替わるので、insert だけの incremental にできない
+- 名寄せ（同じ `email_hash` を同じ人物とみなす）は業務の規則なので、本来は Business Vault のもの。このプロジェクトには Business Vault のデータセットがないので `raw_vault` に置き、名前（`sal_`）で区別した
+- 件数: 54,991 行（`hub_member` の全件）、代表 53,924（= 人物）、自分以外を指す行 1,067（同じ人物の2つ目の会員 ID）
 
 ### incremental
 
@@ -192,6 +243,11 @@ stage（`stage/`。view）
 | 訂正のある版・訂正の行 | 32・32 | 1,791 − 1,759 = 32 |
 | 版ごとに ldts が最大の行 vs `stg_pim_product_versions`（定価・カテゴリ・期間・`recorded_at`） | 1,759 行すべて一致 | |
 | `sat_product_state` vs `pim_products` | 1,393 | 1,393 |
+| `hub_member` vs `crm_members` | 54,991 | 54,991 |
+| `sat_member` vs `crm_members` | 54,991 | 54,991 |
+| `link_member_device`・`sat_member_device` vs `crm_member_devices` | 81,587・81,587 | 81,587（80,520 端末。2会員 ID に紐づく端末 1,067） |
+| `hub_device`（CRM を足したあと） | 270,154 | 変わらない（CRM の 80,520 端末はすべて GA4 にある） |
+| `sal_member` の代表 vs `email_hash` の distinct | 53,924 | 53,924（`truth.gen_crm_members` の人物とも一致） |
 
 C3 の Information Mart で C1 のスターを組み直せるか（Vault だけから組んだ SQL を `c1_star` と `EXCEPT DISTINCT` で両方向に比べた）
 
@@ -452,4 +508,4 @@ from raw_vault.sat_product
 
 フェーズ B（cafenoctua/notes#129）
 
-- `hub_device` に CRM の端末の stage を source_models として足し（GA4 と同じく、Hub の入力を足すだけ）、`hub_member`・`sat_member`・`link_member_device`・Same-As Link を足す。今ある Hub・Link・Satellite は変えずに済むはず
+- 予定どおり、今ある Hub・Link・Satellite は変えずに済んだ（`hub_device` の source_models に1つ足しただけ）。会員の部分の使い方は上の「会員（CRM）」と、`models/c2_graph/README.md`・`models/marts/c3_mart/README.md`
