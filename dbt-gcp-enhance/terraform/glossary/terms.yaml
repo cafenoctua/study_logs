@@ -276,8 +276,18 @@ terms:
       CRM の名寄せで同じ人と判定された会員 ID と端末をまとめた、実在の1人。
       同じ人物が2つの会員 ID を持っていても1人と数える。
       端末と人物の紐づけは、紐づけた日時によらず、過去の行動にもさかのぼって当てはめる。
-    # dim_member（フェーズ B、M10）ができたら、人物のキーの列を足す
-    columns: []
+    # fct_orders は用語が上限の 10 に達しているので紐づけない（人物のキーは dim_member と明細・セッションに付ける）
+    columns:
+      - c1_star.dim_member.person_key
+      - c1_star.fct_order_lines.person_key
+      - c1_star.fct_sessions.person_key
+      - c3_mart.dim_member.person_key
+      - c3_mart.fct_order_lines.person_key
+      - c3_mart.fct_sessions.person_key
+      - c4_mart.dim_member.person_key
+      - c4_mart.fct_order_lines.person_key
+      - c4_mart.fct_sessions.person_key
+      - c2_graph.c2_sat_member_history.email_hash
 
   member-rank:
     display_name: 会員ランク
@@ -285,5 +295,8 @@ terms:
     description: >-
       人物の会員ランク。人物が複数の会員 ID を持つ場合は、最初の会員 ID（主会員）のランクを使う。
       会員に紐づかない端末の注文は、非会員（non_member）とする。
-    # dim_member（フェーズ B、M10）ができたら、ランクの列を足す
-    columns: []
+    columns:
+      - c1_star.dim_member.member_rank
+      - c3_mart.dim_member.member_rank
+      - c4_mart.dim_member.member_rank
+      - c2_graph.c2_sat_member_history.member_rank
