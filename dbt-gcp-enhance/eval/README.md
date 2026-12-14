@@ -158,6 +158,9 @@ uv run dbt-gcp-eval gemini-run --project <PROJECT_ID> --stage kc_off --config C1
 - 生の応答（段階・Knowledge Catalog の状態・エージェント・リクエスト・応答のメッセージ・エラー）は `out/<run_id>/<構成>/<問い>/<段階>_<試行>.json` に保存する（git に入れない）。`eval.attempts.source_path` から辿れる
 - 応答に `generated_sql` が複数あるときは最後のものを採点する。SQL がない応答は不正解（`SQL がない`）として記録する
 - API の呼び出しが失敗した試行は記録しない（次の実行でやり直される）
+- 応答のストリームが `timeout_s` + 60 秒で終わらなければ打ち切り、API の失敗として扱う。gRPC の deadline があっても、接続が切れたあとストリームを待ち続けて止まったことがあった（約3時間。cafenoctua/notes#137）
+- `--redo` で、`eval.attempts` にある試行も流し直す（問いの文を直したとき）。同じ `attempt_key` の行が増え、集計は `scored_at` が最新の行を使う
+  - R2 は `text_user` に「初めて買った注文の次の注文」と「X 自身は除く」が抜けていて、どの構成・段階でも正解と同じ問いにならなかった（X 自身が1位に出た）。直したあと、R2 だけ3段階とも `--redo` で流し直した
 
 ### 権限（呼び出す人・`sa-eval`。`IMPERSONATE_SERVICE_ACCOUNT` で impersonate）
 

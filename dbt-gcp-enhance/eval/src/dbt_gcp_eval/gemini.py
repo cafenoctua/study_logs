@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -409,8 +410,52 @@ class GeminiChatClient:
         self._client = gda.DataChatServiceClient(client_options=_client_options(location), credentials=credentials)
 
     def chat(self, request, timeout: float) -> list[dict[str, Any]]:
-        stream = self._client.chat(request=request, timeout=timeout)
-        return [self._gda.Message.to_dict(m, use_integers_for_enums=False) for m in stream]
+        to_dict = self._gda.Message.to_dict
+        return consume_stream(
+            lambda: self._client.chat(request=request, timeout=timeout),
+            lambda m: to_dict(m, use_integers_for_enums=False),
+            deadline_s=timeout + STREAM_GRACE_S,
+        )
+
+
+# gRPC の deadline（timeout）があっても、接続が切れたあと応答のストリームを待ち続けて止まったことがある
+# （26 回目のあと約3時間。ソケットは CLOSE_WAIT のまま）。ストリームは別のスレッドで読み、
+# timeout + この秒数で終わらなければ打ち切って API の失敗として扱う（記録せず、次の実行でやり直す）
+STREAM_GRACE_S = 60.0
+
+
+class StreamStalled(TimeoutError):
+    pass
+
+
+def consume_stream(open_stream, convert, deadline_s: float) -> list[Any]:
+    """open_stream() のストリームを別スレッドで最後まで読み、deadline_s 秒で終わらなければ StreamStalled を出す。"""
+    out: list[Any] = []
+    box: dict[str, Any] = {}
+
+    def worker():
+        try:
+            stream = open_stream()
+            box["stream"] = stream
+            for m in stream:
+                out.append(convert(m))
+        except BaseException as e:  # 呼び出し元のスレッドで出し直す
+            box["error"] = e
+
+    t = threading.Thread(target=worker, name="chat-stream", daemon=True)
+    t.start()
+    t.join(deadline_s)
+    if t.is_alive():
+        cancel = getattr(box.get("stream"), "cancel", None)
+        if cancel:
+            try:
+                cancel()
+            except Exception:
+                pass
+        raise StreamStalled(f"応答のストリームが {deadline_s:.0f} 秒で終わらない（{len(out)} 件まで受け取った）")
+    if "error" in box:
+        raise box["error"]
+    return out
 
 
 def _client_options(location: str):
@@ -495,8 +540,12 @@ def run_stage(
     questions=None,
     trials=None,
     log=print,
+    redo: bool = False,
 ) -> RunSummary:
     """1つの段階の未実施の試行を流し、生の応答を out/ に保存して採点する（eval.attempts に書く）。
+
+    redo=True なら、eval.attempts にある試行も流し直す（問いの文を直したときなど）。同じ attempt_key の行が増え、
+    集計（eval.accuracy）は scored_at が最新の行を使うので、流し直した結果に置き換わる。
 
     流す前に (1) Knowledge Catalog の状態が段階に合うか (2) エージェントが harness.yaml どおりか を確かめ、
     合わなければ1件も流さずに止める。
@@ -515,7 +564,7 @@ def run_stage(
     targets = target_configs(harness, configs)
     agents = {c: verify_agent(harness, agent_client, c, project, stage, terms) for c in targets}
 
-    done = done_attempt_keys(scorer)
+    done = set() if redo else done_attempt_keys(scorer)
     summary = RunSummary(stage=stage, knowledge_catalog=kc)
     run_dir = Path(out_dir) / scorer.run_id
     for config in targets:
