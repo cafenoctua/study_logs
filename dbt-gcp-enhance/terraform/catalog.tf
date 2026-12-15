@@ -64,14 +64,36 @@ resource "terraform_data" "dbt_catalog_import" {
     entry_group = google_dataplex_entry_group.dbt.entry_group_id
   }
 
+  # 取り込みのジョブは 30 分を超えることがあり（約 500 エントリで 34 分）、gcloud の組み込みの待ちはその前に
+  # メッセージなしで exit 1 になる（ジョブは成功していても apply が失敗し、tainted になる）。
+  # --async で出し、状態を自分で読み直して待つ。読み直しの一時的な失敗（ネットワーク）では止めない
   provisioner "local-exec" {
     command = <<-EOT
-      gcloud dataplex dbt metadata-jobs create "dbt-import-$(date +%Y%m%d%H%M%S)" \
+      job="dbt-import-$(date +%Y%m%d%H%M%S)"
+      gcloud dataplex dbt metadata-jobs create "$job" \
         --project="${google_project.this.project_id}" \
         --location="${google_dataplex_entry_group.dbt.location}" \
         --artifacts-path="${local.dbt_target_dir}" \
         --entry-group="${google_dataplex_entry_group.dbt.entry_group_id}" \
-        --storage-uri="gs://${google_storage_bucket.dbt_catalog_staging.name}/dbt-imports/"
+        --storage-uri="gs://${google_storage_bucket.dbt_catalog_staging.name}/dbt-imports/" \
+        --async
+      deadline=$(( $(date +%s) + ${var.dbt_catalog_import_timeout_minutes} * 60 ))
+      while :; do
+        state=$(gcloud dataplex metadata-jobs describe "$job" \
+          --project="${google_project.this.project_id}" \
+          --location="${google_dataplex_entry_group.dbt.location}" \
+          --format='value(status.state)' 2>/dev/null || true)
+        echo "$job: $${state:-（読めなかった）}"
+        case "$state" in
+          SUCCEEDED) exit 0 ;;
+          FAILED | CANCELED | SUCCEEDED_WITH_ERRORS) exit 1 ;;
+        esac
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+          echo "$job が ${var.dbt_catalog_import_timeout_minutes} 分で終わらない" >&2
+          exit 1
+        fi
+        sleep 30
+      done
     EOT
   }
 
