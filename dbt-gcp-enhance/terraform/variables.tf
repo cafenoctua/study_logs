@@ -131,3 +131,9 @@ variable "business_glossary_link_datasets" {
   type        = list(string)
   default     = ["c1_star", "c2_graph", "c3_mart", "c4_mart"]
 }
+
+variable "dbt_catalog_import_timeout_minutes" {
+  description = "dbt の取り込みのジョブ（Knowledge Catalog）を待つ上限（分）。約 500 エントリで 34 分かかった"
+  type        = number
+  default     = 90
+}
