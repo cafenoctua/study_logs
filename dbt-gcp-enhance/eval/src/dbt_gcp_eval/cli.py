@@ -5,7 +5,7 @@
     uv run dbt-gcp-eval score-human --project P [--config C0 ...] [--question K1 ...]
     uv run dbt-gcp-eval accuracy --project P
     uv run dbt-gcp-eval agents-sync --project P [--config C1 ...] [--stage kc_import]
-    uv run dbt-gcp-eval gemini-run --project P --stage kc_off|kc_on|kc_import [--config C1 ...] [--question K1 ...] [--trials 1]
+    uv run dbt-gcp-eval gemini-run --project P --stage kc_off|kc_on|kc_import [--config C1 ...] [--question K1 ...] [--trials 1] [--redo]
     uv run dbt-gcp-eval gemini-run --project P --dry-run
 """
 
@@ -141,6 +141,10 @@ def build_parser() -> argparse.ArgumentParser:
         "kc_import は作ったあと（用語集を写したエージェントで流す）",
     )
     p_gem.add_argument("--trials", type=int, default=None, help="試行の数（既定は harness の trials）")
+    p_gem.add_argument(
+        "--redo", action="store_true",
+        help="eval.attempts にある試行も流し直す（問いの文を直したときなど）。集計は scored_at が最新の行を使う",
+    )
     p_gem.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="生の応答の保存先（git に入れない）")
     p_gem.add_argument(
         "--dry-run", action="store_true",
@@ -343,7 +347,7 @@ def _gemini_run(
         summary = run_stage(
             harness, args.stage,
             chat_client_factory(args, harness), agent_client_factory(args, harness), kc_factory(args, harness),
-            scorer, out_dir=args.out_dir, configs=args.config, questions=args.question, trials=args.trials,
+            scorer, out_dir=args.out_dir, configs=args.config, questions=args.question, trials=args.trials, redo=args.redo,
         )
     except (KcStateMismatch, AgentMismatch, ValueError) as e:
         print(str(e), file=sys.stderr)

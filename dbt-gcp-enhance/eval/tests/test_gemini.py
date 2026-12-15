@@ -10,6 +10,8 @@ from dbt_gcp_eval import cli
 from dbt_gcp_eval.gemini import (
     DEFAULT_HARNESS_PATH,
     AgentMismatch,
+    StreamStalled,
+    consume_stream,
     agent_name,
     build_agent,
     build_request,
@@ -388,6 +390,48 @@ def test_run_stage_scores_saves_and_skips_done(tmp_path):
     assert raw["request"]["data_agent_context"]["context_version"] == "PUBLISHED"
     assert raw["messages"][-1]["system_message"]["text"]["text_type"] == "FINAL_RESPONSE"
     assert rows[-1]["source_path"] == str(raw_path)
+
+
+def test_redo_reruns_done_trials(tmp_path):
+    h = load_harness(write_harness(tmp_path))
+    wh = warehouse(done_keys=["C1/T1/gemini/kc_off/1", "C1/T1/gemini/kc_off/2"])
+    chat = FakeChatClient({"2021年1月": gemini_messages(GOOD_SQL)})
+    summary = run(h, "kc_off", chat, synced_agents(h), FakeKcChecker(**KC_EMPTY), wh, tmp_path, configs=["C1"], redo=True)
+    assert summary.skipped == []
+    assert [r["attempt_key"] for r in summary.scored] == ["C1/T1/gemini/kc_off/1", "C1/T1/gemini/kc_off/2"]
+
+
+def test_consume_stream_returns_all_messages():
+    assert consume_stream(lambda: iter([1, 2, 3]), lambda m: m * 10, deadline_s=5) == [10, 20, 30]
+
+
+def test_consume_stream_reraises_stream_error():
+    def broken():
+        yield 1
+        raise RuntimeError("503 stream removed")
+
+    with pytest.raises(RuntimeError, match="503"):
+        consume_stream(broken, lambda m: m, deadline_s=5)
+
+
+def test_consume_stream_gives_up_on_a_stalled_stream():
+    import threading
+
+    release = threading.Event()
+    cancelled = []
+
+    class Stalled:
+        def __iter__(self):
+            yield "first"
+            release.wait(10)  # 接続が切れたあと何も届かないストリーム
+
+        def cancel(self):
+            cancelled.append(True)
+            release.set()
+
+    with pytest.raises(StreamStalled, match="1 件まで"):
+        consume_stream(Stalled, lambda m: m, deadline_s=0.2)
+    assert cancelled == [True]
 
 
 def test_wrong_and_missing_sql_are_recorded(tmp_path):
