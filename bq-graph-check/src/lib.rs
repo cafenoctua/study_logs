@@ -1,0 +1,335 @@
+//! BigQuery Graph / Measures をローカルで静的解析するスパイク。
+pub mod graph_expand;
+pub mod graph_model;
+
+use graph_model::GraphModel;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Column {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+}
+
+/// dataset -> table -> columns
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Catalog {
+    #[serde(flatten)]
+    pub datasets: BTreeMap<String, BTreeMap<String, Vec<Column>>>,
+    /// add_graph_ddl で登録した property graph
+    #[serde(skip)]
+    pub graphs: Vec<GraphModel>,
+}
+
+impl Catalog {
+    pub fn from_json_file(path: &Path) -> anyhow::Result<Self> {
+        Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+    }
+
+    /// `CREATE PROPERTY GRAPH` 文を解析し、graph をカタログに登録する。
+    pub fn add_graph_ddl(&mut self, ddl: &str) -> anyhow::Result<()> {
+        let verdict = check(ddl, self);
+        anyhow::ensure!(verdict.ok, "graph DDL is invalid: {}", verdict.error.unwrap_or_default());
+        let mut module = new_module()?;
+        let parsed = module.parse_statement(ddl)?;
+        // プロパティ式の型 = element table に対する `SELECT <式>` の出力型（集計式もそのまま型付けできる）
+        let type_of = |dataset: &str, table: &str, expr: &str| -> anyhow::Result<String> {
+            let v = check(&format!("select {expr} from {dataset}.{table}"), self);
+            match v.schema.and_then(|s| s.into_iter().next()) {
+                Some(col) if v.ok => Ok(col.ty),
+                _ => anyhow::bail!(v.error.unwrap_or_else(|| "no output column".into())),
+            }
+        };
+        let model = graph_model::from_ddl(ddl, parsed.root(), &type_of)?;
+        self.graphs.retain(|g| !(g.dataset == model.dataset && g.name == model.name));
+        self.graphs.push(model);
+        Ok(())
+    }
+
+    pub fn table(&self, dataset: &str, table: &str) -> Option<&[Column]> {
+        self.datasets.get(dataset)?.get(table).map(Vec::as_slice)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verdict {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub schema: Option<Vec<Column>>,
+}
+
+/// BigQuery Graph / Measures に必要だが、GoogleSQL の「リリース済み最大セット」に入っていない機能。
+/// 値はエンジン（googlesql-wasm v0.4.0 / native-ffi-v0.1.3）内部の LanguageFeature の wire 値。
+/// 注意: 上流の options.proto では FEATURE_SQL_GRAPH_MEASURE_DDL = 14125 だが、同梱エンジンでは
+/// 14126 で効く（14100..14140 を 1 つずつ有効化して実測。googlesql-wasm v0.4.0 の生成バインディングでも FeatureSqlGraphMeasureDdl = 14126）。エンジン更新で変わりうる。
+const EXTRA_LANGUAGE_FEATURES: &[i32] = &[
+    14126, // FEATURE_SQL_GRAPH_MEASURE_DDL（同梱エンジンでの実測値）
+];
+
+pub fn check(sql: &str, catalog: &Catalog) -> Verdict {
+    let result = (|| -> Result<Vec<Column>, LocalError> {
+        let mut module = new_module()?;
+        let mut gcat = to_googlesql_catalog(catalog);
+        // GRAPH_EXPAND は自前で展開する（構文エラーなどで parse できない場合は analyzer にそのまま任せる）
+        let mut analyzed_sql = sql.to_string();
+        // 注意: 同じ Module で parse_statement を先に呼ぶと、追加した言語機能（measure DDL）が
+        // その後の analysis に効かなかった（原因は未調査）。スパイクでは parse 用に別インスタンスを使って回避。
+        if let Ok(parsed) = new_module()?.parse_statement(sql) {
+            match graph_expand::rewrite(sql, parsed.root(), &catalog.graphs) {
+                Ok(Some(rw)) => {
+                    gcat.tables.extend(rw.tables.iter().map(|(name, _, _, cols)| googlesql::TableDef {
+                        name: name.clone(),
+                        // measure 列は中身の型 T の列として登録し、AGG は max に書き換えてある
+                        columns: cols.iter().map(|c| googlesql::ColumnDef { name: c.name.clone(), ty: to_column_type(&c.ty) }).collect(),
+                    }));
+                    analyzed_sql = rw.sql;
+                }
+                Ok(None) => {}
+                Err(e) => return Err(LocalError(format!("{} at {}", e.message, graph_expand::location(sql, e.offset)))),
+            }
+        }
+        let columns = module.analyze_output_columns_in(&analyzed_sql, &gcat)?;
+        Ok(columns
+            .iter()
+            .map(|c| Column { name: c.name().to_string(), ty: c.type_name().to_string() })
+            .collect())
+    })();
+    match result {
+        // クエリは必ず 1 列以上を返す。列が空なら DDL などクエリ以外の文なのでスキーマは無し。
+        Ok(schema) => Verdict { ok: true, error: None, schema: (!schema.is_empty()).then_some(schema) },
+        Err(LocalError(message)) => Verdict { ok: false, error: Some(message), schema: None },
+    }
+}
+
+/// 出力列 -> （graph のプロパティ経由で）元テーブルの列
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineageEdge {
+    pub output: String,
+    /// `dataset.graph.Element.property`（graph を経由しない場合は None）
+    pub via: Option<String>,
+    /// `dataset.table.column`
+    pub source: String,
+}
+
+/// クエリの出力列ごとの column lineage。
+/// スパイクでは GRAPH_EXPAND を読む単一 SELECT の列だけを対象にする（CTE やサブクエリは未対応）。
+pub fn lineage(sql: &str, catalog: &Catalog) -> anyhow::Result<Vec<LineageEdge>> {
+    let mut module = new_module()?;
+    let parsed = module.parse_statement(sql)?;
+    let rewritten = graph_expand::rewrite(sql, parsed.root(), &catalog.graphs)
+        .map_err(|e| anyhow::anyhow!("{} at {}", e.message, graph_expand::location(sql, e.offset)))?;
+    let Some(rw) = rewritten else { return Ok(vec![]) };
+
+    let mut select_columns = Vec::new();
+    find_kind(parsed.root(), "ASTSelectColumn", &mut select_columns);
+    let mut edges = Vec::new();
+    for column in select_columns {
+        let children = column.children();
+        let mut paths = Vec::new();
+        collect_column_refs(&children[0], &mut paths);
+        let refs: Vec<String> = paths.iter().filter_map(|p| p.children().last()?.text(sql)).map(str::to_string).collect();
+        let output = children
+            .iter()
+            .find(|c| c.kind() == "ASTAlias")
+            .and_then(|a| a.children().first()?.text(sql))
+            .or_else(|| refs.first().map(String::as_str))
+            .unwrap_or_default()
+            .to_string();
+        for r in &refs {
+            for (_, dataset, graph_name, cols) in &rw.tables {
+                let Some(col) = cols.iter().find(|c| c.name.eq_ignore_ascii_case(r)) else { continue };
+                let graph = catalog.graphs.iter().find(|g| &g.dataset == dataset && &g.name == graph_name).expect("graph");
+                let element = graph
+                    .nodes
+                    .iter()
+                    .chain(graph.edges.iter().map(|e| &e.element))
+                    .find(|e| e.alias == col.element)
+                    .expect("element");
+                let property = element.properties.iter().find(|p| p.name == col.property).expect("property");
+                // プロパティ式（measure なら集計式）が読む element table の列
+                let tables = new_module()?.referenced_tables_in(
+                    &format!("select {} from {}.{}", property.expr_sql, element.dataset, element.table),
+                    &to_googlesql_catalog(catalog),
+                )?;
+                for t in tables {
+                    for c in t.columns() {
+                        edges.push(LineageEdge {
+                            output: output.clone(),
+                            via: Some(format!("{dataset}.{graph_name}.{}.{}", element.alias, property.name)),
+                            source: format!("{}.{}.{}", element.dataset, element.table, c),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(edges)
+}
+
+fn find_kind<'a>(node: &'a googlesql::AstNode, kind: &str, out: &mut Vec<&'a googlesql::AstNode>) {
+    if node.kind() == kind {
+        out.push(node);
+    }
+    for c in node.children() {
+        find_kind(c, kind, out);
+    }
+}
+
+/// 式中の列参照（関数名を除く ASTPathExpression）
+fn collect_column_refs<'a>(node: &'a googlesql::AstNode, out: &mut Vec<&'a googlesql::AstNode>) {
+    if node.kind() == "ASTPathExpression" {
+        out.push(node);
+        return;
+    }
+    let children = node.children();
+    let skip = usize::from(node.kind() == "ASTFunctionCall");
+    for c in &children[skip.min(children.len())..] {
+        collect_column_refs(c, out);
+    }
+}
+
+/// check 内部のエラー（BigQuery 形式に整形済みのメッセージ）
+struct LocalError(String);
+
+impl From<googlesql::Error> for LocalError {
+    fn from(e: googlesql::Error) -> Self {
+        Self(bigquery_style_message(&e.to_string()))
+    }
+}
+
+/// BigQuery に合わせた設定の GoogleSQL エンジン
+fn new_module() -> Result<googlesql::Module, googlesql::Error> {
+    let mut module = googlesql::Module::new()?;
+    module.set_product_mode(googlesql::ProductMode::External);
+    module.enable_additional_language_features_raw(EXTRA_LANGUAGE_FEATURES);
+    // GRAPH_TABLE は reservable keyword。予約しないと関数呼び出しとして読まれ MATCH で構文エラーになる
+    module.reserve_all_reservable_keywords(true);
+    Ok(module)
+}
+
+/// GoogleSQL の `... [at 1:8]` を BigQuery の `... at [1:8]` 形式にそろえる
+fn bigquery_style_message(message: &str) -> String {
+    match message.trim_end().strip_suffix(']').and_then(|m| m.rsplit_once("[at ")) {
+        Some((head, pos)) => format!("{}at [{}]", head, pos),
+        None => message.to_string(),
+    }
+}
+
+pub(crate) fn to_column_type(ty: &str) -> googlesql::ColumnType {
+    use googlesql::ColumnType as T;
+    match ty {
+        "INT64" => T::Int64,
+        "STRING" => T::String,
+        "BOOL" => T::Bool,
+        "FLOAT64" => T::Float64,
+        "NUMERIC" => T::Numeric,
+        "BIGNUMERIC" => T::BigNumeric,
+        "DATE" => T::Date,
+        "DATETIME" => T::Datetime,
+        "TIMESTAMP" => T::Timestamp,
+        "BYTES" => T::Bytes,
+        "JSON" => T::Json,
+        other => panic!("unsupported column type in catalog: {other}"),
+    }
+}
+
+fn to_table_def(name: &str, columns: &[Column]) -> googlesql::TableDef {
+    googlesql::TableDef {
+        name: name.to_string(),
+        columns: columns
+            .iter()
+            .map(|c| googlesql::ColumnDef { name: c.name.clone(), ty: to_column_type(&c.ty) })
+            .collect(),
+    }
+}
+
+fn to_googlesql_catalog(catalog: &Catalog) -> googlesql::Catalog {
+    googlesql::Catalog {
+        catalogs: catalog
+            .datasets
+            .iter()
+            .map(|(dataset, tables)| googlesql::NamedCatalog {
+                name: dataset.clone(),
+                catalog: googlesql::Catalog {
+                    tables: tables.iter().map(|(t, cols)| to_table_def(t, cols)).collect(),
+                    property_graphs: catalog
+                        .graphs
+                        .iter()
+                        .filter(|g| &g.dataset == dataset)
+                        .map(|g| to_property_graph_def(g, catalog))
+                        .collect(),
+                    ..Default::default()
+                },
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn column_index(columns: &[Column], name: &str) -> u32 {
+    columns.iter().position(|c| c.name == name).expect("column checked by DDL analysis") as u32
+}
+
+/// GRAPH_TABLE 用の graph 定義。measure プロパティは GRAPH_EXPAND 経由でしか参照できないので含めない。
+fn to_property_graph_def(g: &GraphModel, catalog: &Catalog) -> googlesql::PropertyGraphDef {
+    let element_parts = |e: &graph_model::Element| {
+        let cols = catalog.table(&e.dataset, &e.table).expect("element table in catalog").to_vec();
+        let label = googlesql::GraphLabelDef {
+            name: e.alias.clone(),
+            properties: e
+                .properties
+                .iter()
+                .filter(|p| p.measure_type.is_none())
+                .map(|p| googlesql::GraphPropertyDef {
+                    name: p.name.clone(),
+                    ty: to_column_type(&p.ty),
+                    value_sql: p.expr_sql.clone(),
+                })
+                .collect(),
+        };
+        let key = e.key.iter().map(|k| column_index(&cols, k)).collect::<Vec<_>>();
+        (cols, key, label)
+    };
+    let node_tables = g
+        .nodes
+        .iter()
+        .map(|n| {
+            let (cols, key_columns, label) = element_parts(n);
+            googlesql::GraphNodeTableDef {
+                name: n.alias.clone(),
+                columns: cols.iter().map(|c| googlesql::ColumnDef { name: c.name.clone(), ty: to_column_type(&c.ty) }).collect(),
+                key_columns,
+                labels: vec![label],
+            }
+        })
+        .collect();
+    let node_cols = |alias: &str| {
+        let n = g.nodes.iter().find(|n| n.alias == alias).expect("referenced node exists");
+        catalog.table(&n.dataset, &n.table).expect("node table in catalog").to_vec()
+    };
+    let edge_tables = g
+        .edges
+        .iter()
+        .map(|e| {
+            let (cols, key_columns, label) = element_parts(&e.element);
+            let reference = |r: &graph_model::NodeRef| googlesql::GraphNodeReferenceDef {
+                node_table: r.node_alias.clone(),
+                edge_columns: r.edge_columns.iter().map(|c| column_index(&cols, c)).collect(),
+                node_columns: r.node_columns.iter().map(|c| column_index(&node_cols(&r.node_alias), c)).collect(),
+            };
+            googlesql::GraphEdgeTableDef {
+                name: e.element.alias.clone(),
+                columns: cols.iter().map(|c| googlesql::ColumnDef { name: c.name.clone(), ty: to_column_type(&c.ty) }).collect(),
+                key_columns,
+                labels: vec![label],
+                source: reference(&e.source),
+                destination: reference(&e.destination),
+            }
+        })
+        .collect();
+    // name_path を dataset.graph にする（vendor パッチで分割される）。FullName が dataset 付きでないと引き直しに失敗する
+    googlesql::PropertyGraphDef { name: format!("{}.{}", g.dataset, g.name), node_tables, edge_tables }
+}

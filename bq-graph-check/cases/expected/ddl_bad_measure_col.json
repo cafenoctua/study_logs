@@ -1,0 +1,6 @@
+{
+  "case": "ddl_bad_measure_col",
+  "ok": false,
+  "error": "Unrecognized name: amountX; Did you mean amount? at [7:19]",
+  "schema": null
+}
