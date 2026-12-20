@@ -57,6 +57,7 @@ select
     {{ ga4_clean('i.item_id') }} as item_id,
     {{ ga4_clean('i.item_name') }} as item_name,
     {{ ga4_clean('i.item_category') }} as item_category,
+    {{ ga4_clean('i.item_variant') }} as item_variant,
     i.price_in_usd as price_usd,
     i.quantity,
     i.item_revenue_in_usd as item_revenue_usd

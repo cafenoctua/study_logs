@@ -734,6 +734,16 @@ models:
         data_type: string
         dimension:
           type: categorical
+      - name: traffic_campaign
+        description: 流入キャンペーン（GA4 の traffic_source.name）
+        data_type: string
+        dimension:
+          type: categorical
+      - name: landing_page
+        description: ランディングページ（最初の page_view の page_location。? 以降を除く）
+        data_type: string
+        dimension:
+          type: categorical
     metrics:
       - name: session_count
         description: セッションの数（session_key の数）
@@ -807,6 +817,11 @@ models:
               arguments:
                 to: ref('dim_product')
                 field: product_id
+      - name: item_variant
+        description: 商品のバリエーション（GA4 の item_variant。サイズなど）
+        data_type: string
+        dimension:
+          type: categorical
       - name: viewed_at
         description: 閲覧した時刻（UTC）
         data_type: timestamp

@@ -23,6 +23,12 @@ select
     array_agg(device_category ignore nulls order by event_at limit 1)[safe_offset(0)] as device_category,
     array_agg(country ignore nulls order by event_at limit 1)[safe_offset(0)] as country,
     array_agg(traffic_source ignore nulls order by event_at limit 1)[safe_offset(0)] as traffic_source,
-    array_agg(traffic_medium ignore nulls order by event_at limit 1)[safe_offset(0)] as traffic_medium
+    array_agg(traffic_medium ignore nulls order by event_at limit 1)[safe_offset(0)] as traffic_medium,
+    array_agg(traffic_campaign ignore nulls order by event_at limit 1)[safe_offset(0)] as traffic_campaign,
+    -- ランディングページ: 最初の page_view の page_location（? 以降を除く）
+    array_agg(
+        if(event_name = 'page_view', regexp_replace(page_location, r'\?.*$', ''), null) ignore nulls
+        order by event_at, regexp_replace(page_location, r'\?.*$', '') limit 1
+    )[safe_offset(0)] as landing_page
 from events
 group by session_key, user_pseudo_id

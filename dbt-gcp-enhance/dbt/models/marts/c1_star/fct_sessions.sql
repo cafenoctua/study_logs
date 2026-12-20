@@ -34,6 +34,8 @@ select
     device_category,
     country,
     traffic_source,
-    traffic_medium
+    traffic_medium,
+    traffic_campaign,
+    landing_page
 from {{ ref('stg_ga4_sessions') }}
 left join device_persons using (user_pseudo_id)

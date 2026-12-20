@@ -260,6 +260,12 @@ models:
       - name: traffic_medium
         data_type: string
         description: event_at の順で最初の NULL でない GA4 の traffic_source.medium
+      - name: traffic_campaign
+        data_type: string
+        description: event_at の順で最初の NULL でない GA4 の traffic_source.name
+      - name: landing_page
+        data_type: string
+        description: 最初の page_view の page_location（? 以降を除く）
 
   - name: c2_sat_member_history
     description: "会員の Satellite（raw_vault.sat_member）の履歴。grain: 1行 = 1会員 ID × 届いた時点。親は hub_member"

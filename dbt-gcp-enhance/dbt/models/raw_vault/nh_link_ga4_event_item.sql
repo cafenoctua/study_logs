@@ -20,6 +20,7 @@ payload:
   - item_index
   - item_name
   - item_category
+  - item_variant
   - price_usd
   - quantity
   - item_revenue_usd

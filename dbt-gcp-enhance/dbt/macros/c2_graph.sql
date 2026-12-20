@@ -169,6 +169,7 @@ EDGE TABLES (
       country OPTIONS(description="GA4 の geo.country"),
       traffic_source OPTIONS(description="GA4 の traffic_source.source"),
       traffic_medium OPTIONS(description="GA4 の traffic_source.medium"),
+      traffic_campaign OPTIONS(description="GA4 の traffic_source.name（流入キャンペーン）"),
       item_count OPTIONS(description="イベントの items の要素の数"),
       ldts OPTIONS(description="event_at"),
       MEASURE(COUNT(hk_ga4_event_nl)) AS ga4_event_count OPTIONS(description="nh_link_ga4_event の行の数（イベントの数）")
@@ -183,6 +184,7 @@ EDGE TABLES (
       item_index OPTIONS(description="items の中の位置（0 始まり）"),
       item_name OPTIONS(description="GA4 の items.item_name"),
       item_category OPTIONS(description="GA4 の items.item_category"),
+      item_variant OPTIONS(description="GA4 の items.item_variant（サイズなどのバリエーション）"),
       price_usd OPTIONS(description="GA4 の items.price_in_usd"),
       quantity OPTIONS(description="GA4 の items.quantity"),
       item_revenue_usd OPTIONS(description="GA4 の items.item_revenue_in_usd"),
@@ -259,7 +261,9 @@ EDGE TABLES (
       device_category OPTIONS(description="event_at の順で最初の NULL でない device_category"),
       country OPTIONS(description="event_at の順で最初の NULL でない country"),
       traffic_source OPTIONS(description="event_at の順で最初の NULL でない traffic_source"),
-      traffic_medium OPTIONS(description="event_at の順で最初の NULL でない traffic_medium")
+      traffic_medium OPTIONS(description="event_at の順で最初の NULL でない traffic_medium"),
+      traffic_campaign OPTIONS(description="event_at の順で最初の NULL でない traffic_campaign"),
+      landing_page OPTIONS(description="最初の page_view の page_location（? 以降を除く）")
     )
 {%- elif name == 'hub_member' %}
   {{ ref('hub_member') }} AS hub_member

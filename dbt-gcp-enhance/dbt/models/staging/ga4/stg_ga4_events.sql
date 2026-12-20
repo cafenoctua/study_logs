@@ -29,6 +29,7 @@ renamed as (
         geo.country as country,
         traffic_source.source as traffic_source,
         traffic_source.medium as traffic_medium,
+        traffic_source.name as traffic_campaign,
         array_length(items) as item_count,
         to_json_string(event_params) as event_params_json,
         to_json_string(items) as items_json
@@ -61,6 +62,7 @@ select
     country,
     traffic_source,
     traffic_medium,
+    traffic_campaign,
     item_count
 from renamed
 -- 端末の ID が無効なイベントは使わない（scripts/data と同じ条件）

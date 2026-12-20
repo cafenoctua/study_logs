@@ -27,7 +27,7 @@ K1_TRUTH = T(
 
 
 def test_spec_covers_all_questions():
-    assert set(SPECS.questions) == {"K1", "K2", "G1", "G2", "T1", "T2", "R1", "R2", "X1", "X2", "X3", "X4", "X5"}
+    assert set(SPECS.questions) == {"K1", "K2", "G1", "G2", "T1", "T2", "R1", "R2", "X1", "X2", "X3", "X4", "X5", "D1", "D2", "D3", "D4"}
     assert SPECS.get("k1").truth_table == "truth_k1"
     assert SPECS.get("K1").tolerance_for("sales_amount") == Tolerance(abs=0.01)
     assert SPECS.get("R2").ordered and SPECS.get("R2").tie_column == "persons"

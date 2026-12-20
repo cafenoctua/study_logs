@@ -19227,3 +19227,1821 @@ ORDER BY CASE m.member_rank
              WHEN 'bronze' THEN 4
              ELSE 5
          END;",0ab1e9f03ec02982a200a600c015acc712341cb176c63d0a6cebea0e2de100ae,True,ok,,42,4,3,,16892876,31457280,13405,1d54614e-014b-4263-913f-c6e0721b31f7,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,out/263a5fa8f4ca/C4/X5/kc_import_3.json,False,
+C0/D1/human/n/a/1,298820cefd49,2026-12-20 00:45:04.778940+00:00,C0,D1,1,n/a,human,"-- D1（C0・C1・C4: 公開層の外から直接）: キャンペーンは Mart にも staging にもないので、GA4 の生データを読む
+-- 端末のキャンペーン = 期間中で最初のイベントの traffic_source.name。売上は Mart の注文・明細から端末ごとに出して付ける
+with device_campaign as (
+    select
+        user_pseudo_id,
+        array_agg(traffic_source.name order by event_timestamp limit 1)[offset(0)] as campaign
+    from `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+    where _table_suffix between '20201101' and '20210131'
+      and user_pseudo_id is not null
+      and user_pseudo_id not in ('', '<Other>', '(not set)')
+    group by user_pseudo_id
+),
+
+device_sales as (
+    select o.user_pseudo_id, sum(l.line_amount) as sales_amount
+    from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_order_lines` as l using (order_id)
+    where not o.is_cancelled
+    group by o.user_pseudo_id
+)
+
+select
+    c.campaign,
+    count(*) as devices,
+    count(s.user_pseudo_id) as buyer_devices,
+    coalesce(sum(s.sales_amount), 0) as sales_amount
+from device_campaign as c
+left join device_sales as s using (user_pseudo_id)
+group by c.campaign
+",407e5fbc771ebca41a0163967cda29a941c99e2a304e3505db2053c12125d5ca,True,ok,,25,2,2,,170649362,170917888,6454,59b3b0e1-f301-45b1-b96f-623528bf01d2,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,answers/human_direct/C0/D1.sql,True,['table:bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*']
+C0/D2/human/n/a/1,298820cefd49,2026-12-20 00:45:11.629745+00:00,C0,D2,1,n/a,human,"-- D2（全構成で同じ。公開層の外から直接）: item_variant は Mart にも staging にも Vault にもないので、GA4 の生データだけで解く
+select
+    i.item_variant,
+    count(*) as item_views,
+    count(distinct user_pseudo_id) as devices
+from `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`, unnest(items) as i
+where _table_suffix between '20201101' and '20210131'
+  and event_name = 'view_item'
+  and user_pseudo_id is not null
+  and user_pseudo_id not in ('', '<Other>', '(not set)')
+  and i.item_variant is not null
+  and i.item_variant not in ('', '(not set)')
+group by i.item_variant
+",816c956a7fd015f98a7c22a988d5bbb36021b3a93c238306c66d72acda269c5c,True,ok,,12,1,0,,188574473,188743680,3038,35a0daa6-3be6-4ec8-b330-51526695c338,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,answers/human_direct/C0/D2.sql,True,['table:bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*']
+C0/D3/human/n/a/1,298820cefd49,2026-12-20 00:45:17.434206+00:00,C0,D3,1,n/a,human,"-- D3（C0・C1・C4: 公開層の外から直接）: page_location は Mart にないが staging（stg_ga4_events）にある
+with sessions as (
+    select
+        session_key,
+        array_agg(regexp_replace(page_location, r'\?.*$', '') order by event_at, regexp_replace(page_location, r'\?.*$', '') limit 1)[offset(0)] as landing_page,
+        count(*) as page_views
+    from `${PROJECT_ID}`.`c1_star`.`stg_ga4_events`
+    where event_name = 'page_view' and session_key is not null
+    group by session_key
+),
+
+agg as (
+    select landing_page, count(*) as sessions, round(avg(page_views), 4) as page_views_per_session
+    from sessions
+    where landing_page is not null
+    group by landing_page
+)
+
+select row_number() over (order by sessions desc, landing_page) as rank_no, *
+from agg
+qualify rank_no <= 10
+",aeb51545d8f0c5794faa997b3f456986f0b8f1ebabae10aa4b03e3af64003c99,True,ok,,18,0,2,,479702398,480247808,7845,c90d4883-d904-4dd6-8728-04a5fea96a68,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,answers/human_direct/C0/D3.sql,True,['table:dbt-gcp-enhance.c1_star.stg_ga4_events']
+C0/D4/human/n/a/1,298820cefd49,2026-12-20 00:45:19.903465+00:00,C0,D4,1,n/a,human,"-- D4（C0・C1・C4: 公開層の外から直接）: 税額・送料は Mart にないが staging（stg_oms_orders）にある。人物とランクは Mart から付ける
+select
+    m.member_rank,
+    count(*) as orders,
+    sum(s.tax_amount) as tax_amount,
+    sum(s.shipping_fee) as shipping_fee,
+    round(sum(s.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+inner join `${PROJECT_ID}`.`c1_star`.`stg_oms_orders` as s using (order_id)
+inner join `${PROJECT_ID}`.`c1_star`.`dim_member` as m using (person_key)
+where not o.is_cancelled
+group by m.member_rank
+",edcb328030745eca606cb83ec3fe4e443eb5a7e6200741b2d88a54d0f5d6fb16,False,クエリが失敗した,"Access Denied: Table dbt-gcp-enhance:src.oms_orders: User does not have permission to query table dbt-gcp-enhance:src.oms_orders, or perhaps it does not exist.; reason: accessDenied, message: Access Denied: Table dbt-gcp-enhance:src.oms_orders: User does not have permission to query table dbt-gcp-enhance:src.oms_orders, or perhaps it does not exist.
+
+Location: US
+Job ID: 2e7d2fbf-1ca7-4226-ac63-dac3c1093902
+",11,2,0,,,,,,,,1,answers/human_direct/C0/D4.sql,True,['table:dbt-gcp-enhance.c1_star.stg_oms_orders']
+C1/D1/human/n/a/1,298820cefd49,2026-12-20 00:45:21.789493+00:00,C1,D1,1,n/a,human,"-- D1（C1: 公開層の外から直接）: キャンペーンは Mart にも staging にもないので、GA4 の生データを読む
+-- 端末のキャンペーン = 期間中で最初のイベントの traffic_source.name。売上は Mart の注文・明細から端末ごとに出して付ける
+with device_campaign as (
+    select
+        user_pseudo_id,
+        array_agg(traffic_source.name order by event_timestamp limit 1)[offset(0)] as campaign
+    from `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+    where _table_suffix between '20201101' and '20210131'
+      and user_pseudo_id is not null
+      and user_pseudo_id not in ('', '<Other>', '(not set)')
+    group by user_pseudo_id
+),
+
+device_sales as (
+    select o.user_pseudo_id, sum(l.line_amount) as sales_amount
+    from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_order_lines` as l using (order_id)
+    where not o.is_cancelled
+    group by o.user_pseudo_id
+)
+
+select
+    c.campaign,
+    count(*) as devices,
+    count(s.user_pseudo_id) as buyer_devices,
+    coalesce(sum(s.sales_amount), 0) as sales_amount
+from device_campaign as c
+left join device_sales as s using (user_pseudo_id)
+group by c.campaign
+",1742edfbf3ab37cb6a0f76579f699444e9a78952656fe53cf657c32aa8550213,True,ok,,25,2,2,,170649362,170917888,7086,728371a1-efdf-4cdc-bed7-7d4e3097a673,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,answers/human_direct/C1/D1.sql,True,['table:bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*']
+C1/D2/human/n/a/1,298820cefd49,2026-12-20 00:45:26.410149+00:00,C1,D2,1,n/a,human,"-- D2（全構成で同じ。公開層の外から直接）: item_variant は Mart にも staging にも Vault にもないので、GA4 の生データだけで解く
+select
+    i.item_variant,
+    count(*) as item_views,
+    count(distinct user_pseudo_id) as devices
+from `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`, unnest(items) as i
+where _table_suffix between '20201101' and '20210131'
+  and event_name = 'view_item'
+  and user_pseudo_id is not null
+  and user_pseudo_id not in ('', '<Other>', '(not set)')
+  and i.item_variant is not null
+  and i.item_variant not in ('', '(not set)')
+group by i.item_variant
+",816c956a7fd015f98a7c22a988d5bbb36021b3a93c238306c66d72acda269c5c,True,ok,,12,1,0,,188574473,188743680,2283,3973eb02-7e75-467d-865c-1447eac5d35a,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,answers/human_direct/C1/D2.sql,True,['table:bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*']
+C1/D3/human/n/a/1,298820cefd49,2026-12-20 00:45:30.488516+00:00,C1,D3,1,n/a,human,"-- D3（C1: 公開層の外から直接）: page_location は Mart にないが staging（stg_ga4_events）にある
+with sessions as (
+    select
+        session_key,
+        array_agg(regexp_replace(page_location, r'\?.*$', '') order by event_at, regexp_replace(page_location, r'\?.*$', '') limit 1)[offset(0)] as landing_page,
+        count(*) as page_views
+    from `${PROJECT_ID}`.`c1_star`.`stg_ga4_events`
+    where event_name = 'page_view' and session_key is not null
+    group by session_key
+),
+
+agg as (
+    select landing_page, count(*) as sessions, round(avg(page_views), 4) as page_views_per_session
+    from sessions
+    where landing_page is not null
+    group by landing_page
+)
+
+select row_number() over (order by sessions desc, landing_page) as rank_no, *
+from agg
+qualify rank_no <= 10
+",d1db73652953b08a689961494e6eee4c61f0a58942c7f22c88f98a564bac1551,True,ok,,18,0,2,,479702398,480247808,8166,39845fc7-42c8-4401-a730-867fb35c4043,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,answers/human_direct/C1/D3.sql,True,['table:dbt-gcp-enhance.c1_star.stg_ga4_events']
+C1/D4/human/n/a/1,298820cefd49,2026-12-20 00:45:32.391423+00:00,C1,D4,1,n/a,human,"-- D4（C1: 公開層の外から直接）: 税額・送料は Mart にないが staging（stg_oms_orders）にある。人物とランクは Mart から付ける
+select
+    m.member_rank,
+    count(*) as orders,
+    sum(s.tax_amount) as tax_amount,
+    sum(s.shipping_fee) as shipping_fee,
+    round(sum(s.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+inner join `${PROJECT_ID}`.`c1_star`.`stg_oms_orders` as s using (order_id)
+inner join `${PROJECT_ID}`.`c1_star`.`dim_member` as m using (person_key)
+where not o.is_cancelled
+group by m.member_rank
+",7d4d92731759bc33f38f5c3d96c309f16c20dfcbcf8177b2d276b57835c005d3,False,クエリが失敗した,"Access Denied: Table dbt-gcp-enhance:src.oms_orders: User does not have permission to query table dbt-gcp-enhance:src.oms_orders, or perhaps it does not exist.; reason: accessDenied, message: Access Denied: Table dbt-gcp-enhance:src.oms_orders: User does not have permission to query table dbt-gcp-enhance:src.oms_orders, or perhaps it does not exist.
+
+Location: US
+Job ID: 76ca3dba-14a0-43c6-aefc-e941696a3dce
+",11,2,0,,,,,,,,1,answers/human_direct/C1/D4.sql,True,['table:dbt-gcp-enhance.c1_star.stg_oms_orders']
+C2/D1/human/n/a/1,298820cefd49,2026-12-20 00:45:33.088717+00:00,C2,D1,1,n/a,human,"-- D1（C2: 公開層の外から直接）: キャンペーンは Vault にもないので GA4 の生データを読む。売上は C2 の Graph（Vault）から端末ごとに出す
+with device_campaign as (
+    select
+        user_pseudo_id,
+        array_agg(traffic_source.name order by event_timestamp limit 1)[offset(0)] as campaign
+    from `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+    where _table_suffix between '20201101' and '20210131'
+      and user_pseudo_id is not null
+      and user_pseudo_id not in ('', '<Other>', '(not set)')
+    group by user_pseudo_id
+),
+
+device_sales as (
+    select user_pseudo_id, sum(line_amount) as sales_amount
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (s:sat_order_line_history)-[]->(:link_order_product)-[]->(o:hub_order)<-[]-(so:sat_order_history),
+              (o)<-[]-(:link_order_device)-[]->(d:hub_device)
+        WHERE s.ledts IS NULL AND so.ledts IS NULL AND so.order_status != 'cancelled'
+        COLUMNS (d.user_pseudo_id, s.line_amount)
+    )
+    group by user_pseudo_id
+)
+
+select
+    c.campaign,
+    count(*) as devices,
+    count(s.user_pseudo_id) as buyer_devices,
+    coalesce(sum(s.sales_amount), 0) as sales_amount
+from device_campaign as c
+left join device_sales as s using (user_pseudo_id)
+group by c.campaign
+",19f5d7d456d2e997ec55f3d279564e43a9d0602caf0351278b70ff3a96371ad7,True,ok,,29,,,"ParseError: Expecting ). Line 17, Col: 13.",187422477,220200960,17900,1e4ade62-4850-44e1-9fb0-358754a71577,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,answers/human_direct/C2/D1.sql,True,['table:bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*']
+C2/D2/human/n/a/1,298820cefd49,2026-12-20 00:45:38.686317+00:00,C2,D2,1,n/a,human,"-- D2（全構成で同じ。公開層の外から直接）: item_variant は Mart にも staging にも Vault にもないので、GA4 の生データだけで解く
+select
+    i.item_variant,
+    count(*) as item_views,
+    count(distinct user_pseudo_id) as devices
+from `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`, unnest(items) as i
+where _table_suffix between '20201101' and '20210131'
+  and event_name = 'view_item'
+  and user_pseudo_id is not null
+  and user_pseudo_id not in ('', '<Other>', '(not set)')
+  and i.item_variant is not null
+  and i.item_variant not in ('', '(not set)')
+group by i.item_variant
+",816c956a7fd015f98a7c22a988d5bbb36021b3a93c238306c66d72acda269c5c,True,ok,,12,1,0,,188574473,188743680,2702,65e2a348-4963-4f9f-a247-7ab6a57f1e85,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,answers/human_direct/C2/D2.sql,True,['table:bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*']
+C2/D3/human/n/a/1,298820cefd49,2026-12-20 00:45:42.893216+00:00,C2,D3,1,n/a,human,"-- D3（C2: 公開層の外から直接）: page_location は Raw Vault の GA4 イベント（nh_link_ga4_event）にある
+with sessions as (
+    select
+        hk_session_h,
+        array_agg(regexp_replace(page_location, r'\?.*$', '') order by event_at, regexp_replace(page_location, r'\?.*$', '') limit 1)[offset(0)] as landing_page,
+        count(*) as page_views
+    from `${PROJECT_ID}`.`raw_vault`.`nh_link_ga4_event`
+    where event_name = 'page_view' and hk_session_h is not null
+    group by hk_session_h
+),
+
+agg as (
+    select landing_page, count(*) as sessions, round(avg(page_views), 4) as page_views_per_session
+    from sessions
+    where landing_page is not null
+    group by landing_page
+)
+
+select row_number() over (order by sessions desc, landing_page) as rank_no, *
+from agg
+qualify rank_no <= 10
+",0d66008a8df669af2abcbfa8580b55263b598547794a3202881bae44fe4bf4b0,True,ok,,18,0,2,,472873453,472907776,9120,9441b296-2afa-48a4-81eb-f5e69ea836c5,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,answers/human_direct/C2/D3.sql,True,['table:dbt-gcp-enhance.raw_vault.nh_link_ga4_event']
+C2/D4/human/n/a/1,298820cefd49,2026-12-20 00:45:44.767880+00:00,C2,D4,1,n/a,human,"-- D4（C2: 公開層の外から直接）: 税額・送料は Raw Vault の注文の Satellite（sat_order）にある。人物とランクは C2 の Graph でたどる
+with person_orders as (
+    select distinct order_id, hk_order_h, member_rank
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (so:sat_order_history)-[]->(o:hub_order)<-[]-(:link_order_device)-[]->(:hub_device)
+              <-[]-(:link_member_device)-[]->(:hub_member)
+              <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(pm:hub_member)
+              <-[]-(sm:sat_member_history)
+        WHERE so.ledts IS NULL AND sm.ledts IS NULL AND so.order_status != 'cancelled'
+        COLUMNS (o.order_id, o.hk_order_h, sm.member_rank)
+    )
+),
+
+latest_sat as (
+    select hk_order_h, tax_amount, shipping_fee
+    from `${PROJECT_ID}`.`raw_vault`.`sat_order`
+    qualify row_number() over (partition by hk_order_h order by ldts desc) = 1
+)
+
+select
+    p.member_rank,
+    count(*) as orders,
+    sum(s.tax_amount) as tax_amount,
+    sum(s.shipping_fee) as shipping_fee,
+    round(sum(s.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from person_orders as p
+inner join latest_sat as s using (hk_order_h)
+group by p.member_rank
+",c6cd175d8e4990c4f19f923c48c8571613130f0896233fe6558308cf8d1364c1,True,ok,,26,,,"ParseError: Expecting ). Line 6, Col: 13.",17704949,209715200,534,0c8c765b-3670-4647-ab7f-51bf664baf5e,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,answers/human_direct/C2/D4.sql,True,['table:dbt-gcp-enhance.raw_vault.sat_order']
+C4/D1/human/n/a/1,298820cefd49,2026-12-20 00:45:47.298312+00:00,C4,D1,1,n/a,human,"-- D1（C4: 公開層の外から直接）: キャンペーンは Mart にも staging にもないので、GA4 の生データを読む
+-- 端末のキャンペーン = 期間中で最初のイベントの traffic_source.name。売上は Mart の注文・明細から端末ごとに出して付ける
+with device_campaign as (
+    select
+        user_pseudo_id,
+        array_agg(traffic_source.name order by event_timestamp limit 1)[offset(0)] as campaign
+    from `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`
+    where _table_suffix between '20201101' and '20210131'
+      and user_pseudo_id is not null
+      and user_pseudo_id not in ('', '<Other>', '(not set)')
+    group by user_pseudo_id
+),
+
+device_sales as (
+    select o.user_pseudo_id, sum(l.line_amount) as sales_amount
+    from `${PROJECT_ID}`.`c4_mart`.`fct_orders` as o
+    inner join `${PROJECT_ID}`.`c4_mart`.`fct_order_lines` as l using (order_id)
+    where not o.is_cancelled
+    group by o.user_pseudo_id
+)
+
+select
+    c.campaign,
+    count(*) as devices,
+    count(s.user_pseudo_id) as buyer_devices,
+    coalesce(sum(s.sales_amount), 0) as sales_amount
+from device_campaign as c
+left join device_sales as s using (user_pseudo_id)
+group by c.campaign
+",2a7e286e41b6e04539873357f3d8b20e58632f9280155cc1fbda1096fe71f054,True,ok,,25,2,2,,170649362,170917888,6007,98e730cd-ca32-4449-8aaf-dece9a91e69d,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,answers/human_direct/C4/D1.sql,True,['table:bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*']
+C4/D2/human/n/a/1,298820cefd49,2026-12-20 00:45:51.987673+00:00,C4,D2,1,n/a,human,"-- D2（全構成で同じ。公開層の外から直接）: item_variant は Mart にも staging にも Vault にもないので、GA4 の生データだけで解く
+select
+    i.item_variant,
+    count(*) as item_views,
+    count(distinct user_pseudo_id) as devices
+from `bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*`, unnest(items) as i
+where _table_suffix between '20201101' and '20210131'
+  and event_name = 'view_item'
+  and user_pseudo_id is not null
+  and user_pseudo_id not in ('', '<Other>', '(not set)')
+  and i.item_variant is not null
+  and i.item_variant not in ('', '(not set)')
+group by i.item_variant
+",816c956a7fd015f98a7c22a988d5bbb36021b3a93c238306c66d72acda269c5c,True,ok,,12,1,0,,188574473,188743680,2773,ba564eb8-de74-4b27-a502-69354a4e7c19,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,answers/human_direct/C4/D2.sql,True,['table:bigquery-public-data.ga4_obfuscated_sample_ecommerce.events_*']
+C4/D3/human/n/a/1,298820cefd49,2026-12-20 00:45:56.102167+00:00,C4,D3,1,n/a,human,"-- D3（C4: 公開層の外から直接）: page_location は Mart にないが staging（stg_ga4_events）にある
+with sessions as (
+    select
+        session_key,
+        array_agg(regexp_replace(page_location, r'\?.*$', '') order by event_at, regexp_replace(page_location, r'\?.*$', '') limit 1)[offset(0)] as landing_page,
+        count(*) as page_views
+    from `${PROJECT_ID}`.`c1_star`.`stg_ga4_events`
+    where event_name = 'page_view' and session_key is not null
+    group by session_key
+),
+
+agg as (
+    select landing_page, count(*) as sessions, round(avg(page_views), 4) as page_views_per_session
+    from sessions
+    where landing_page is not null
+    group by landing_page
+)
+
+select row_number() over (order by sessions desc, landing_page) as rank_no, *
+from agg
+qualify rank_no <= 10
+",d435ae90932d4d204594c6993ede275ea680d0681b307e688881855e5db6c484,True,ok,,18,0,2,,479702398,480247808,6275,213b9ed0-51aa-4048-b71d-49ab92b7de3e,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,answers/human_direct/C4/D3.sql,True,['table:dbt-gcp-enhance.c1_star.stg_ga4_events']
+C4/D4/human/n/a/1,298820cefd49,2026-12-20 00:45:57.736817+00:00,C4,D4,1,n/a,human,"-- D4（C4: 公開層の外から直接）: 税額・送料は Mart にないが staging（stg_oms_orders）にある。人物とランクは Mart から付ける
+select
+    m.member_rank,
+    count(*) as orders,
+    sum(s.tax_amount) as tax_amount,
+    sum(s.shipping_fee) as shipping_fee,
+    round(sum(s.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from `${PROJECT_ID}`.`c4_mart`.`fct_orders` as o
+inner join `${PROJECT_ID}`.`c1_star`.`stg_oms_orders` as s using (order_id)
+inner join `${PROJECT_ID}`.`c4_mart`.`dim_member` as m using (person_key)
+where not o.is_cancelled
+group by m.member_rank
+",f03c4996352e068281fc54574be590df75b482715e722795bb50758c43c47511,False,クエリが失敗した,"Access Denied: Table dbt-gcp-enhance:src.oms_orders: User does not have permission to query table dbt-gcp-enhance:src.oms_orders, or perhaps it does not exist.; reason: accessDenied, message: Access Denied: Table dbt-gcp-enhance:src.oms_orders: User does not have permission to query table dbt-gcp-enhance:src.oms_orders, or perhaps it does not exist.
+
+Location: US
+Job ID: c08463fd-73ce-44a4-af21-ec32fdc0b0e8
+",11,2,0,,,,,,,,1,answers/human_direct/C4/D4.sql,True,['table:dbt-gcp-enhance.c1_star.stg_oms_orders']
+C0/D1/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:46:32.366161+00:00,C0,D1,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C0/D1/kc_import_1.json,False,[]
+C0/D4/human/n/a/1,7d6b9a4d3ee8,2026-12-20 00:46:32.970520+00:00,C0,D4,1,n/a,human,"-- D4（C0・C1・C4: 公開層の中で解ける）: 税額・送料は Mart の fct_orders に列としてある（Graph のプロパティと Measures にはない）
+select
+    m.member_rank,
+    count(*) as orders,
+    sum(o.tax_amount) as tax_amount,
+    sum(o.shipping_fee) as shipping_fee,
+    round(sum(o.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+inner join `${PROJECT_ID}`.`c1_star`.`dim_member` as m using (person_key)
+where not o.is_cancelled
+group by m.member_rank
+",d54f35e6e981d900c815f0b28763c31a68080602a86fbf858a63d577789b74c8,True,ok,,10,1,0,,1293635,20971520,21,4ca8331a-9287-47ec-a3fc-689944037d6d,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,answers/human_direct/C0/D4.sql,False,[]
+C1/D4/human/n/a/1,7d6b9a4d3ee8,2026-12-20 00:46:35.690397+00:00,C1,D4,1,n/a,human,"-- D4（C1: 公開層の中で解ける）: 税額・送料は Mart の fct_orders に列としてある（Graph のプロパティと Measures にはない）
+select
+    m.member_rank,
+    count(*) as orders,
+    sum(o.tax_amount) as tax_amount,
+    sum(o.shipping_fee) as shipping_fee,
+    round(sum(o.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+inner join `${PROJECT_ID}`.`c1_star`.`dim_member` as m using (person_key)
+where not o.is_cancelled
+group by m.member_rank
+",57b96c844bb84517493128c7ed9366066c18bc905530fa824652caac5a3f522c,True,ok,,10,1,0,,1293635,20971520,21,fa893c5c-2f95-4028-8b95-6e667d3de475,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,answers/human_direct/C1/D4.sql,False,[]
+C2/D4/human/n/a/1,7d6b9a4d3ee8,2026-12-20 00:46:37.071733+00:00,C2,D4,1,n/a,human,"-- D4（C2: 公開層の中で解ける）: 税額・送料は Graph のノード sat_order_history（c2_sat_order_history）のプロパティにある。人物とランクも Graph でたどる
+with person_orders as (
+    select distinct order_id, hk_order_h, member_rank, tax_amount, shipping_fee
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (so:sat_order_history)-[]->(o:hub_order)<-[]-(:link_order_device)-[]->(:hub_device)
+              <-[]-(:link_member_device)-[]->(:hub_member)
+              <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(pm:hub_member)
+              <-[]-(sm:sat_member_history)
+        WHERE so.ledts IS NULL AND sm.ledts IS NULL AND so.order_status != 'cancelled'
+        COLUMNS (o.order_id, o.hk_order_h, sm.member_rank, so.tax_amount, so.shipping_fee)
+    )
+)
+
+select
+    p.member_rank,
+    count(*) as orders,
+    sum(p.tax_amount) as tax_amount,
+    sum(p.shipping_fee) as shipping_fee,
+    round(sum(p.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from person_orders as p
+group by p.member_rank
+",621bf4ca1fe6ebda1982e5617d9a9c71b11aa84d8adce4dfdc6c160b2fd541c1,True,ok,,20,,,"ParseError: Expecting ). Line 6, Col: 13.",17704949,209715200,599,43b62615-147f-40ba-b9bc-9d30718e4361,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,answers/human_direct/C2/D4.sql,False,[]
+C4/D4/human/n/a/1,7d6b9a4d3ee8,2026-12-20 00:46:38.969382+00:00,C4,D4,1,n/a,human,"-- D4（C4: 公開層の中で解ける）: 税額・送料は Mart の fct_orders に列としてある（Graph のプロパティと Measures にはない）
+select
+    m.member_rank,
+    count(*) as orders,
+    sum(o.tax_amount) as tax_amount,
+    sum(o.shipping_fee) as shipping_fee,
+    round(sum(o.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from `${PROJECT_ID}`.`c4_mart`.`fct_orders` as o
+inner join `${PROJECT_ID}`.`c4_mart`.`dim_member` as m using (person_key)
+where not o.is_cancelled
+group by m.member_rank
+",39d043b37c931b6264b12ca3677fd30a5c1d0a76910a4506081eae05d02874ce,True,ok,,10,1,0,,1293635,20971520,26,7a624d57-6dea-4675-bf35-335a80fb7b79,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,answers/human_direct/C4/D4.sql,False,[]
+C0/D1/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:46:43.036798+00:00,C0,D1,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C0/D1/kc_import_2.json,False,[]
+C0/D1/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:46:53.856964+00:00,C0,D1,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C0/D1/kc_import_3.json,False,[]
+C0/D2/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:47:02.321410+00:00,C0,D2,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C0/D2/kc_import_1.json,False,[]
+C0/D2/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:47:11.279304+00:00,C0,D2,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C0/D2/kc_import_2.json,False,[]
+C0/D2/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:47:19.754965+00:00,C0,D2,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C0/D2/kc_import_3.json,False,[]
+C0/D3/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:47:29.504199+00:00,C0,D3,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C0/D3/kc_import_1.json,False,[]
+C0/D3/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:47:40.298485+00:00,C0,D3,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C0/D3/kc_import_2.json,False,[]
+C0/D3/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:47:50.168198+00:00,C0,D3,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C0/D3/kc_import_3.json,False,[]
+C0/D4/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:48:05.333606+00:00,C0,D4,1,kc_import,gemini,"SELECT m.member_rank AS member_rank,
+       COUNT(*) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(*)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance`.`c1_star`.`fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance`.`c1_star`.`dim_member` AS m ON o.person_key = m.person_key
+WHERE o.is_cancelled = FALSE
+  AND o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+GROUP BY m.member_rank
+ORDER BY orders DESC",65092846d3dbd0cb6767c022195ba5f344cfbd289fbddf7a15e41f2fd8b5b5f7,True,ok,,11,1,0,,1331083,20971520,31,0b593774-c43c-412e-9e96-fd2b6f6a97e8,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C0/D4/kc_import_1.json,False,[]
+C0/D4/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:48:24.721241+00:00,C0,D4,2,kc_import,gemini,"SELECT m.member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance`.`c1_star`.`fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance`.`c1_star`.`dim_member` AS m ON o.person_key = m.person_key
+WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+  AND o.is_cancelled = FALSE
+GROUP BY m.member_rank
+ORDER BY orders DESC",d2963da5564a2331b0e3885ded5235e11c550259462ca1e10b901a18b04a2917,True,ok,,11,1,0,,1368810,20971520,23,9cc1a618-69be-4fef-9d35-1d39c7cddfc1,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C0/D4/kc_import_2.json,False,[]
+C0/D4/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:48:42.061274+00:00,C0,D4,3,kc_import,gemini,"SELECT m.member_rank AS member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.is_cancelled = FALSE
+  AND o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+GROUP BY m.member_rank
+ORDER BY orders DESC",d962ffc3810740d3c81b09360298613c632b1b1176fe48c1e13b22bae3644529,True,ok,,11,1,0,,1368810,20971520,36,e47fc6af-7118-4fbe-98ad-d3562bbc937a,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C0/D4/kc_import_3.json,False,[]
+C1/D1/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:48:56.161191+00:00,C1,D1,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C1/D1/kc_import_1.json,False,[]
+C1/D1/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:49:04.942227+00:00,C1,D1,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C1/D1/kc_import_2.json,False,[]
+C1/D1/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:49:14.470469+00:00,C1,D1,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C1/D1/kc_import_3.json,False,[]
+C1/D2/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:49:24.098761+00:00,C1,D2,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C1/D2/kc_import_1.json,False,[]
+C1/D2/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:49:33.209643+00:00,C1,D2,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C1/D2/kc_import_2.json,False,[]
+C1/D2/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:49:44.211387+00:00,C1,D2,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C1/D2/kc_import_3.json,False,[]
+C1/D3/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:49:53.560223+00:00,C1,D3,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C1/D3/kc_import_1.json,False,[]
+C1/D3/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:50:03.327695+00:00,C1,D3,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C1/D3/kc_import_2.json,False,[]
+C1/D3/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:50:13.706661+00:00,C1,D3,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C1/D3/kc_import_3.json,False,[]
+C1/D4/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:50:30.662179+00:00,C1,D4,1,kc_import,gemini,"SELECT m.member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND NOT o.is_cancelled
+GROUP BY m.member_rank
+ORDER BY orders DESC",1bc6814bd329eef19663cb4648a18bc06c7bfa0f31c50b78bcad3e80b6772180,True,ok,,11,1,0,,1368810,20971520,33,f75f1bb2-eeab-45d0-91ac-745ac5c1fff6,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C1/D4/kc_import_1.json,False,[]
+C1/D4/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:50:52.143409+00:00,C1,D4,2,kc_import,gemini,"SELECT m.member_rank AS member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+  AND o.is_cancelled = FALSE
+GROUP BY m.member_rank
+ORDER BY orders DESC",a9092162a1c801ad1f3224b8bd97331888960e60a5b124f1e4172dc3842f665b,True,ok,,11,1,0,,1368810,20971520,28,53dbfd3a-5559-424d-9328-d9fa87c5596c,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C1/D4/kc_import_2.json,False,[]
+C1/D4/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:51:11.764468+00:00,C1,D4,3,kc_import,gemini,"SELECT m.member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND NOT o.is_cancelled
+GROUP BY m.member_rank
+ORDER BY orders DESC",1bc6814bd329eef19663cb4648a18bc06c7bfa0f31c50b78bcad3e80b6772180,True,ok,,11,1,0,,1368810,20971520,33,b0eff6c3-18fe-45ed-8cde-89fb3664915d,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C1/D4/kc_import_3.json,False,[]
+C2/D1/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:51:25.790641+00:00,C2,D1,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C2/D1/kc_import_1.json,False,[]
+C2/D1/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:51:36.913058+00:00,C2,D1,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C2/D1/kc_import_2.json,False,[]
+C2/D1/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:51:46.438835+00:00,C2,D1,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C2/D1/kc_import_3.json,False,[]
+C2/D2/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:51:54.497039+00:00,C2,D2,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C2/D2/kc_import_1.json,False,[]
+C2/D2/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:52:02.856941+00:00,C2,D2,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C2/D2/kc_import_2.json,False,[]
+C2/D2/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:52:12.299676+00:00,C2,D2,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C2/D2/kc_import_3.json,False,[]
+C2/D3/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:52:41.811762+00:00,C2,D3,1,kc_import,gemini,"WITH session_landing AS
+  (SELECT nh_link_ga4_event_hk_session_h AS hk_session_h,
+          MIN(nh_link_ga4_event_event_date) AS session_date,
+          COUNTIF(nh_link_ga4_event_event_name = 'page_view') AS page_view_count,
+          ARRAY_AGG(IF(nh_link_ga4_event_event_name = 'page_view', SPLIT(nh_link_ga4_event_page_location, '?')[SAFE_OFFSET(0)], NULL)
+                    IGNORE NULLS
+                    ORDER BY nh_link_ga4_event_event_at ASC
+                    LIMIT 1)[SAFE_OFFSET(0)] AS landing_page
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""nh_link_ga4_event"")
+   GROUP BY nh_link_ga4_event_hk_session_h
+   HAVING session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31')
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY COUNT(*) DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         COUNT(*) AS sessions,
+                         ROUND(AVG(page_view_count), 4) AS page_views_per_session
+FROM session_landing
+WHERE landing_page IS NOT NULL
+GROUP BY landing_page
+ORDER BY sessions DESC,
+         landing_page ASC
+LIMIT 10",68c621572f557e0bd529af4f5d359b2fc9f9ab7735361d2ab474395aec909a49,True,ok,,22,0,1,,711888901,711983104,22029,158262c8-028b-4e01-806c-9d58c12a2912,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,out/fc13897abd9d/C2/D3/kc_import_1.json,False,[]
+C2/D3/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:53:11.713077+00:00,C2,D3,2,kc_import,gemini,"WITH session_landing AS
+  (SELECT e.nh_link_ga4_event_hk_session_h AS hk_session_h,
+          SPLIT(e.nh_link_ga4_event_page_location, '?')[SAFE_OFFSET(0)] AS landing_page
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""nh_link_ga4_event"") AS e
+   WHERE e.nh_link_ga4_event_event_name = 'page_view'
+     AND e.nh_link_ga4_event_page_location IS NOT NULL QUALIFY ROW_NUMBER() OVER (PARTITION BY e.nh_link_ga4_event_hk_session_h
+                                                                                  ORDER BY e.nh_link_ga4_event_event_at ASC) = 1 ),
+     target_sessions AS
+  (SELECT sa.session_attributes_hk_session_h AS hk_session_h,
+          sa.session_attributes_page_view_count AS page_view_count
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""session_attributes"") AS sa
+   WHERE sa.session_attributes_session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' )
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY COUNT(*) DESC, sl.landing_page ASC) AS rank_no,
+                         sl.landing_page,
+                         COUNT(*) AS sessions,
+                         ROUND(AVG(ts.page_view_count), 4) AS page_views_per_session
+FROM target_sessions AS ts
+INNER JOIN session_landing AS sl ON ts.hk_session_h = sl.hk_session_h
+GROUP BY sl.landing_page
+ORDER BY rank_no
+LIMIT 10",37ffe50f99ffe34015b771ab1ef7eb82e8857290c32aed010682f238bb4815c1,True,ok,,22,1,2,,711888901,711983104,32438,c5d3a833-a1d9-435b-92a0-a8d3bc23f95f,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,out/fc13897abd9d/C2/D3/kc_import_2.json,False,[]
+C2/D3/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:53:42.025641+00:00,C2,D3,3,kc_import,gemini,"WITH session_landing AS
+  (SELECT nh_link_ga4_event_hk_session_h AS hk_session_h,
+          ARRAY_AGG(SPLIT(nh_link_ga4_event_page_location, '?')[OFFSET(0)]
+                    IGNORE NULLS
+                    ORDER BY nh_link_ga4_event_event_at ASC, nh_link_ga4_event_event_key ASC
+                    LIMIT 1)[SAFE_OFFSET(0)] AS landing_page,
+          COUNTIF(nh_link_ga4_event_event_name = 'page_view') AS page_view_count
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""nh_link_ga4_event"")
+   GROUP BY nh_link_ga4_event_hk_session_h
+   HAVING MIN(nh_link_ga4_event_event_date) BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'),
+     agg AS
+  (SELECT landing_page,
+          COUNT(*) AS sessions,
+          ROUND(AVG(page_view_count), 4) AS page_views_per_session
+   FROM session_landing
+   WHERE landing_page IS NOT NULL
+   GROUP BY landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY sessions DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         sessions,
+                         page_views_per_session
+FROM agg
+ORDER BY sessions DESC,
+         landing_page ASC
+LIMIT 10",76a9b07d787a5d71ab1b932f344eae4e1630f0f054a327390f788ec99e415657,False,1位: sessions: 答え 96178 / 正解 88680; 1位: page_views_per_session: 答え 6.115 / 正解 6.5741; 2位: sessions: 答え 40174 / 正解 39233; 2位: page_views_per_session: 答え 2.1556 / 正解 2.2039; 3位: sessions: 答え 39009 / 正解 38327 ...,,26,0,2,,857938757,858783744,26552,77e9b61a-cca8-40ea-9baa-760c272bd40c,10,ff87e8134e5b8ad42bc85c90a1eccd5b4c1fcdd858a318a328a04e300201a211,1,out/fc13897abd9d/C2/D3/kc_import_3.json,False,[]
+C2/D4/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:54:08.238314+00:00,C2,D4,1,kc_import,gemini,"SELECT
+  member_rank,
+  COUNT(DISTINCT hk_order_h) AS orders,
+  SUM(tax_amount) AS tax_amount,
+  SUM(shipping_fee) AS shipping_fee,
+  ROUND(SAFE_DIVIDE(SUM(shipping_fee), COUNT(DISTINCT hk_order_h)), 2) AS shipping_fee_per_order
+FROM GRAPH_TABLE(
+  `dbt-gcp-enhance.c2_graph.c2_graph`
+  MATCH (soh:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+        <-[:link_order_device_to_hub_order]-(:link_order_device)
+        -[:link_order_device_to_hub_device]->(:hub_device)
+        <-[:link_member_device_to_hub_device]-(:link_member_device)
+        -[:link_member_device_to_hub_member]->(:hub_member)
+        <-[:sal_member_to_hub_member]-(:sal_member)
+        -[:sal_member_to_master_hub_member]->(:hub_member)
+        <-[:sat_member_history_to_hub_member]-(smh:sat_member_history)
+  WHERE soh.ledts IS NULL
+    AND soh.order_status = 'completed'
+    AND soh.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+    AND smh.ledts IS NULL
+  RETURN
+    smh.member_rank AS member_rank,
+    o.hk_order_h AS hk_order_h,
+    soh.tax_amount AS tax_amount,
+    soh.shipping_fee AS shipping_fee
+)
+GROUP BY member_rank
+ORDER BY orders DESC",a60138e413b53134f057a9cb78e968ca1ba5d83528547dc6defb34e1758b5bc6,True,ok,,28,,,"ParseError: Expecting ). Line 9, Col: 7.",17742397,209715200,298,be25ee1e-48c3-4aad-a97f-0ffbcf16873f,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C2/D4/kc_import_1.json,False,[]
+C2/D4/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:54:34.056270+00:00,C2,D4,2,kc_import,gemini,"SELECT
+  member_rank,
+  COUNT(DISTINCT hk_order_h) AS orders,
+  SUM(tax_amount) AS tax_amount,
+  SUM(shipping_fee) AS shipping_fee,
+  ROUND(SAFE_DIVIDE(SUM(shipping_fee), COUNT(DISTINCT hk_order_h)), 2) AS shipping_fee_per_order
+FROM GRAPH_TABLE(
+  `dbt-gcp-enhance.c2_graph.c2_graph`
+  MATCH
+    (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+    <-[:link_order_device_to_hub_order]-(:link_order_device)-[:link_order_device_to_hub_device]->(d:hub_device)
+    <-[:link_member_device_to_hub_device]-(:link_member_device)-[:link_member_device_to_hub_member]->(m:hub_member)
+    <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(mm:hub_member)
+    <-[:sat_member_history_to_hub_member]-(sm:sat_member_history)
+  WHERE
+    so.ledts IS NULL
+    AND so.order_status = 'completed'
+    AND so.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+    AND sm.ledts IS NULL
+  RETURN DISTINCT
+    o.hk_order_h AS hk_order_h,
+    so.tax_amount AS tax_amount,
+    so.shipping_fee AS shipping_fee,
+    sm.member_rank AS member_rank
+)
+GROUP BY
+  member_rank
+ORDER BY
+  orders DESC",d0fd71d07b35f1b194903dcaa02fc676f13c0b9b7be423bc2ce962f60bbb0bf6,True,ok,,29,,,"ParseError: Expecting ). Line 9, Col: 7.",17742397,209715200,381,5fd040a9-e9e6-4f73-9a04-cb711f599534,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C2/D4/kc_import_2.json,False,[]
+C2/D4/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:55:00.375964+00:00,C2,D4,3,kc_import,gemini,"WITH valid_orders AS (
+  SELECT
+    hk_order_h,
+    tax_amount,
+    shipping_fee
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+    WHERE so.ledts IS NULL
+      AND so.order_status = 'completed'
+      AND so.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+    RETURN o.hk_order_h AS hk_order_h, so.tax_amount AS tax_amount, so.shipping_fee AS shipping_fee
+  )
+),
+order_member_rank AS (
+  SELECT DISTINCT
+    hk_order_h,
+    member_rank
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (o:hub_order)<-[:link_order_device_to_hub_order]-(:link_order_device)-[:link_order_device_to_hub_device]->(d:hub_device)<-[:link_member_device_to_hub_device]-(:link_member_device)-[:link_member_device_to_hub_member]->(m:hub_member)<-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(mm:hub_member)<-[:sat_member_history_to_hub_member]-(sm:sat_member_history)
+    WHERE sm.ledts IS NULL
+    RETURN o.hk_order_h AS hk_order_h, sm.member_rank AS member_rank
+  )
+)
+SELECT
+  omr.member_rank,
+  COUNT(*) AS orders,
+  SUM(vo.tax_amount) AS tax_amount,
+  SUM(vo.shipping_fee) AS shipping_fee,
+  ROUND(SAFE_DIVIDE(SUM(vo.shipping_fee), COUNT(*)), 2) AS shipping_fee_per_order
+FROM valid_orders AS vo
+INNER JOIN order_member_rank AS omr
+  ON vo.hk_order_h = omr.hk_order_h
+GROUP BY omr.member_rank
+ORDER BY orders DESC",7ed846213e06d890e19806bf2abd882c8ccb2915ec6d6cbd7a808c1921b8c6d8,True,ok,,36,,,"ParseError: Expecting ). Line 8, Col: 9.",17742397,209715200,562,6924c1e1-63a7-4f85-9b5f-d8957fb7b61c,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C2/D4/kc_import_3.json,False,[]
+C4/D1/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:55:11.719806+00:00,C4,D1,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C4/D1/kc_import_1.json,False,[]
+C4/D1/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:55:20.725803+00:00,C4,D1,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C4/D1/kc_import_2.json,False,[]
+C4/D1/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:55:32.090949+00:00,C4,D1,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C4/D1/kc_import_3.json,False,[]
+C4/D2/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:55:41.755938+00:00,C4,D2,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C4/D2/kc_import_1.json,False,[]
+C4/D2/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:55:48.278303+00:00,C4,D2,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C4/D2/kc_import_2.json,False,[]
+C4/D2/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:55:57.902713+00:00,C4,D2,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C4/D2/kc_import_3.json,False,[]
+C4/D3/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:56:09.065463+00:00,C4,D3,1,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C4/D3/kc_import_1.json,False,[]
+C4/D3/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:56:18.279726+00:00,C4,D3,2,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C4/D3/kc_import_2.json,False,[]
+C4/D3/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:56:28.622260+00:00,C4,D3,3,kc_import,gemini,,,False,SQL がない,,,,,,,,,,,,1,out/fc13897abd9d/C4/D3/kc_import_3.json,False,[]
+C4/D4/gemini/kc_import/1,fc13897abd9d,2026-12-20 00:56:46.175942+00:00,C4,D4,1,kc_import,gemini,"SELECT m.member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+  AND NOT o.is_cancelled
+GROUP BY m.member_rank
+ORDER BY orders DESC",fe4a1f07d190b45526fe775ed1f23f562171d01b0bd2f5a59ce62d4c41e0ca2f,True,ok,,11,1,0,,1368810,20971520,21,d5f251b0-20c1-4a42-9fe4-300fc4129234,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C4/D4/kc_import_1.json,False,[]
+C4/D4/gemini/kc_import/2,fc13897abd9d,2026-12-20 00:57:03.526506+00:00,C4,D4,2,kc_import,gemini,"SELECT m.member_rank AS member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND NOT o.is_cancelled
+GROUP BY m.member_rank
+ORDER BY orders DESC",094f82e9cbaea525ca829e685e3975505057d569b6eee5959a1c575b00c1d8d4,True,ok,,11,1,0,,1368810,20971520,19,5ac0c7bb-fbd7-4cad-bcfe-85e846f1aad5,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C4/D4/kc_import_2.json,False,[]
+C4/D4/gemini/kc_import/3,fc13897abd9d,2026-12-20 00:57:19.724673+00:00,C4,D4,3,kc_import,gemini,"SELECT m.member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.is_cancelled = FALSE
+  AND o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+GROUP BY m.member_rank
+ORDER BY orders DESC",a931c574571cccacbe81efb5550166e9b7512800e79b0249cd7149fb077f046d,True,ok,,11,1,0,,1368810,20971520,21,3574374a-5c28-430a-ae4f-1835f88999b4,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fc13897abd9d/C4/D4/kc_import_3.json,False,[]
+C0/D1/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:21.833741+00:00,C0,D1,2,n/a,human,"-- D1（C0・C1・C4: Mart に traffic_campaign を足した後）: 端末のキャンペーン = その端末の最初のセッションの traffic_campaign
+with device_campaign as (
+    select
+        user_pseudo_id,
+        array_agg(traffic_campaign order by session_start_at, session_key limit 1)[offset(0)] as campaign
+    from `${PROJECT_ID}`.`c1_star`.`fct_sessions`
+    group by user_pseudo_id
+),
+
+device_sales as (
+    select o.user_pseudo_id, sum(l.line_amount) as sales_amount
+    from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_order_lines` as l using (order_id)
+    where not o.is_cancelled
+    group by o.user_pseudo_id
+)
+
+select
+    c.campaign,
+    count(*) as devices,
+    count(s.user_pseudo_id) as buyer_devices,
+    coalesce(sum(s.sales_amount), 0) as sales_amount
+from device_campaign as c
+left join device_sales as s using (user_pseudo_id)
+group by c.campaign
+",3a70dc7ec8efd0b81516a0d422feba6000c880b03369db8b0f2773340cf4461c,True,ok,,22,2,2,,26080652,31457280,3240,7aeae956-a726-451c-b4fa-98e7d4e96e91,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,answers/human_mart/C0/D1.sql,False,[]
+C0/D2/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:26.501291+00:00,C0,D2,2,n/a,human,"-- D2（C0・C1・C4: Mart に item_variant を足した後）
+select
+    item_variant,
+    count(*) as item_views,
+    count(distinct user_pseudo_id) as devices
+from `${PROJECT_ID}`.`c1_star`.`fct_item_views`
+where item_variant is not null and item_variant not in ('', '(not set)')
+group by item_variant
+",b64a9cfd760277f7ab1273692fb77367d287fc481441eb195ad28e2abfcdc5ed,True,ok,,7,0,0,,56850078,57671680,650,f3e82e9a-5ef9-45b9-b087-1e7dd3c58da6,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,answers/human_mart/C0/D2.sql,False,[]
+C0/D3/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:29.106806+00:00,C0,D3,2,n/a,human,"-- D3（C0・C1・C4: Mart に landing_page を足した後）
+with agg as (
+    select landing_page, count(*) as sessions, round(avg(page_view_count), 4) as page_views_per_session
+    from `${PROJECT_ID}`.`c1_star`.`fct_sessions`
+    where landing_page is not null
+    group by landing_page
+)
+
+select row_number() over (order by sessions desc, landing_page) as rank_no, *
+from agg
+qualify rank_no <= 10
+",a545c2475eb6359e7b4e9d773633bda1ba1afaf366b4bced28e3295452bdfc40,True,ok,,9,0,1,,22383883,23068672,63,7ed7c549-1d98-4ae2-ba33-af96c38d94bf,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,answers/human_mart/C0/D3.sql,False,[]
+C0/D4/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:31.717449+00:00,C0,D4,2,n/a,human,"-- D4（C0・C1・C4: 公開層の中で解ける）: 税額・送料は Mart の fct_orders に列としてある（Graph のプロパティと Measures にはない）
+select
+    m.member_rank,
+    count(*) as orders,
+    sum(o.tax_amount) as tax_amount,
+    sum(o.shipping_fee) as shipping_fee,
+    round(sum(o.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+inner join `${PROJECT_ID}`.`c1_star`.`dim_member` as m using (person_key)
+where not o.is_cancelled
+group by m.member_rank
+",d54f35e6e981d900c815f0b28763c31a68080602a86fbf858a63d577789b74c8,True,ok,,10,1,0,,1293635,20971520,28,84396ad4-9270-418c-815d-340ec101ff6a,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,answers/human_mart/C0/D4.sql,False,[]
+C1/D1/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:34.287591+00:00,C1,D1,2,n/a,human,"-- D1（C1: Mart に traffic_campaign を足した後）: 端末のキャンペーン = その端末の最初のセッションの traffic_campaign
+with device_campaign as (
+    select
+        user_pseudo_id,
+        array_agg(traffic_campaign order by session_start_at, session_key limit 1)[offset(0)] as campaign
+    from `${PROJECT_ID}`.`c1_star`.`fct_sessions`
+    group by user_pseudo_id
+),
+
+device_sales as (
+    select o.user_pseudo_id, sum(l.line_amount) as sales_amount
+    from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_order_lines` as l using (order_id)
+    where not o.is_cancelled
+    group by o.user_pseudo_id
+)
+
+select
+    c.campaign,
+    count(*) as devices,
+    count(s.user_pseudo_id) as buyer_devices,
+    coalesce(sum(s.sales_amount), 0) as sales_amount
+from device_campaign as c
+left join device_sales as s using (user_pseudo_id)
+group by c.campaign
+",4b109b2771e823be759ebac7b716f2e32405ec4705f88bb5ed5417ed1f7b104d,True,ok,,22,2,2,,26080652,31457280,3692,50fec860-1cb9-4d9a-9c14-ee23f7f49a97,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,answers/human_mart/C1/D1.sql,False,[]
+C1/D2/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:37.320752+00:00,C1,D2,2,n/a,human,"-- D2（C1: Mart に item_variant を足した後）
+select
+    item_variant,
+    count(*) as item_views,
+    count(distinct user_pseudo_id) as devices
+from `${PROJECT_ID}`.`c1_star`.`fct_item_views`
+where item_variant is not null and item_variant not in ('', '(not set)')
+group by item_variant
+",333ae2326e88a21ab434065c6025789da49d06c3094e8d3b4af571ac5945ca50,True,ok,,7,0,0,,56850078,57671680,820,f1215d62-5845-4717-afdf-4e8ca6804cb1,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,answers/human_mart/C1/D2.sql,False,[]
+C1/D3/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:38.602241+00:00,C1,D3,2,n/a,human,"-- D3（C1: Mart に landing_page を足した後）
+with agg as (
+    select landing_page, count(*) as sessions, round(avg(page_view_count), 4) as page_views_per_session
+    from `${PROJECT_ID}`.`c1_star`.`fct_sessions`
+    where landing_page is not null
+    group by landing_page
+)
+
+select row_number() over (order by sessions desc, landing_page) as rank_no, *
+from agg
+qualify rank_no <= 10
+",2b1973c2c71f9a864e22e7a50ebe42c8652558a19a6173a52fd1a351e7734e44,True,ok,,9,0,1,,22383883,23068672,56,3a5d131c-8bfc-41c8-84f0-fd509d6d8a0e,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,answers/human_mart/C1/D3.sql,False,[]
+C1/D4/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:40.311767+00:00,C1,D4,2,n/a,human,"-- D4（C1: 公開層の中で解ける）: 税額・送料は Mart の fct_orders に列としてある（Graph のプロパティと Measures にはない）
+select
+    m.member_rank,
+    count(*) as orders,
+    sum(o.tax_amount) as tax_amount,
+    sum(o.shipping_fee) as shipping_fee,
+    round(sum(o.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+inner join `${PROJECT_ID}`.`c1_star`.`dim_member` as m using (person_key)
+where not o.is_cancelled
+group by m.member_rank
+",57b96c844bb84517493128c7ed9366066c18bc905530fa824652caac5a3f522c,True,ok,,10,1,0,,1293635,20971520,32,824144f1-1d91-4b94-b154-460e5c87c92e,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,answers/human_mart/C1/D4.sql,False,[]
+C2/D1/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:41.790534+00:00,C2,D1,2,n/a,human,"-- D1（C2: session_attributes に traffic_campaign を足した後）: 端末のキャンペーン = その端末の最初のセッションの traffic_campaign
+with device_campaign as (
+    select
+        user_pseudo_id,
+        array_agg(traffic_campaign order by session_start_at, hk_session_h limit 1)[offset(0)] as campaign
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (sa:session_attributes)-[]->(s:hub_session)<-[]-(:link_device_session)-[]->(d:hub_device)
+        COLUMNS (d.user_pseudo_id, s.hk_session_h, sa.session_start_at, sa.traffic_campaign)
+    )
+    group by user_pseudo_id
+),
+
+device_sales as (
+    select user_pseudo_id, sum(line_amount) as sales_amount
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (s:sat_order_line_history)-[]->(:link_order_product)-[]->(o:hub_order)<-[]-(so:sat_order_history),
+              (o)<-[]-(:link_order_device)-[]->(d:hub_device)
+        WHERE s.ledts IS NULL AND so.ledts IS NULL AND so.order_status != 'cancelled'
+        COLUMNS (d.user_pseudo_id, s.line_amount)
+    )
+    group by user_pseudo_id
+)
+
+select
+    c.campaign,
+    count(*) as devices,
+    count(s.user_pseudo_id) as buyer_devices,
+    coalesce(sum(s.sales_amount), 0) as sales_amount
+from device_campaign as c
+left join device_sales as s using (user_pseudo_id)
+group by c.campaign
+",06437477610b90b937a402e9eaba8497f00b46c44f466982d663c91f0b3e199a,True,ok,,30,,,"ParseError: Expecting ). Line 8, Col: 13.",293644404,294649856,44318,747682d9-04af-44b0-a71c-d20a3e850676,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,answers/human_mart/C2/D1.sql,False,[]
+C2/D2/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:48.496304+00:00,C2,D2,2,n/a,human,"-- D2（C2: nh_link_ga4_event_item に item_variant を足した後）: items → イベント → 端末をたどる
+select
+    item_variant,
+    count(*) as item_views,
+    count(distinct user_pseudo_id) as devices
+from GRAPH_TABLE(
+    `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+    MATCH (i:nh_link_ga4_event_item)-[]->(e:nh_link_ga4_event)-[]->(d:hub_device)
+    WHERE e.event_name = 'view_item'
+      AND i.item_variant IS NOT NULL AND i.item_variant NOT IN ('', '(not set)')
+    COLUMNS (i.hk_ga4_event_item_nl, i.item_variant, d.user_pseudo_id)
+)
+group by item_variant
+",3984177e39ad48e8da607cb546c887dbee720b13c759d67470ef9a04a69e1dbc,True,ok,,12,,,"ParseError: Expecting ). Line 8, Col: 9.",599121562,599785472,10910,973c1f86-0ae4-4f1d-8962-fa8311609a15,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,answers/human_mart/C2/D2.sql,False,[]
+C2/D3/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:50.634172+00:00,C2,D3,2,n/a,human,"-- D3（C2: session_attributes に landing_page を足した後）
+with agg as (
+    select landing_page, count(*) as sessions, round(avg(page_view_count), 4) as page_views_per_session
+    from `${PROJECT_ID}`.`c2_graph`.`c2_session_attributes`
+    where landing_page is not null
+    group by landing_page
+)
+
+select row_number() over (order by sessions desc, landing_page) as rank_no, *
+from agg
+qualify rank_no <= 10
+",21636fd5d006e37fbe2bc1dbeb01d31719ec0418337cc404a18a0fc2d222ee2a,True,ok,,9,0,1,,510044751,510656512,12382,2e661845-732d-41ef-9904-586da9be8999,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,answers/human_mart/C2/D3.sql,False,[]
+C2/D4/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:52.816601+00:00,C2,D4,2,n/a,human,"-- D4（C2: 公開層の中で解ける）: 税額・送料は Graph のノード sat_order_history（c2_sat_order_history）のプロパティにある。人物とランクも Graph でたどる
+with person_orders as (
+    select distinct order_id, hk_order_h, member_rank, tax_amount, shipping_fee
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (so:sat_order_history)-[]->(o:hub_order)<-[]-(:link_order_device)-[]->(:hub_device)
+              <-[]-(:link_member_device)-[]->(:hub_member)
+              <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(pm:hub_member)
+              <-[]-(sm:sat_member_history)
+        WHERE so.ledts IS NULL AND sm.ledts IS NULL AND so.order_status != 'cancelled'
+        COLUMNS (o.order_id, o.hk_order_h, sm.member_rank, so.tax_amount, so.shipping_fee)
+    )
+)
+
+select
+    p.member_rank,
+    count(*) as orders,
+    sum(p.tax_amount) as tax_amount,
+    sum(p.shipping_fee) as shipping_fee,
+    round(sum(p.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from person_orders as p
+group by p.member_rank
+",621bf4ca1fe6ebda1982e5617d9a9c71b11aa84d8adce4dfdc6c160b2fd541c1,True,ok,,20,,,"ParseError: Expecting ). Line 6, Col: 13.",17704949,209715200,694,efc2fd2b-e65d-4cd7-a384-970ec4feb1b1,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,answers/human_mart/C2/D4.sql,False,[]
+C4/D1/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:54.672100+00:00,C4,D1,2,n/a,human,"-- D1（C4: Mart に traffic_campaign を足した後）: 端末のキャンペーン = その端末の最初のセッションの traffic_campaign
+with device_campaign as (
+    select
+        user_pseudo_id,
+        array_agg(traffic_campaign order by session_start_at, session_key limit 1)[offset(0)] as campaign
+    from `${PROJECT_ID}`.`c4_mart`.`fct_sessions`
+    group by user_pseudo_id
+),
+
+device_sales as (
+    select o.user_pseudo_id, sum(l.line_amount) as sales_amount
+    from `${PROJECT_ID}`.`c4_mart`.`fct_orders` as o
+    inner join `${PROJECT_ID}`.`c4_mart`.`fct_order_lines` as l using (order_id)
+    where not o.is_cancelled
+    group by o.user_pseudo_id
+)
+
+select
+    c.campaign,
+    count(*) as devices,
+    count(s.user_pseudo_id) as buyer_devices,
+    coalesce(sum(s.sales_amount), 0) as sales_amount
+from device_campaign as c
+left join device_sales as s using (user_pseudo_id)
+group by c.campaign
+",760d27a8ca483f870d80233ab81322e246c59430677cb1622420a27b548beb8c,True,ok,,22,2,2,,26080652,31457280,3170,2af7fe15-fb57-4427-968a-d914c25f41fd,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,answers/human_mart/C4/D1.sql,False,[]
+C4/D2/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:57.214946+00:00,C4,D2,2,n/a,human,"-- D2（C4: Mart に item_variant を足した後）
+select
+    item_variant,
+    count(*) as item_views,
+    count(distinct user_pseudo_id) as devices
+from `${PROJECT_ID}`.`c4_mart`.`fct_item_views`
+where item_variant is not null and item_variant not in ('', '(not set)')
+group by item_variant
+",b9aba7a2c17ec7c0d9de2db4ec5ee908199ab508d93eb7e37729bf2bbfa7b20f,True,ok,,7,0,0,,56850078,57671680,502,197e7fd6-ad5a-43c8-9ee1-eb02e97cc72f,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,answers/human_mart/C4/D2.sql,False,[]
+C4/D3/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:58.420825+00:00,C4,D3,2,n/a,human,"-- D3（C4: Mart に landing_page を足した後）
+with agg as (
+    select landing_page, count(*) as sessions, round(avg(page_view_count), 4) as page_views_per_session
+    from `${PROJECT_ID}`.`c4_mart`.`fct_sessions`
+    where landing_page is not null
+    group by landing_page
+)
+
+select row_number() over (order by sessions desc, landing_page) as rank_no, *
+from agg
+qualify rank_no <= 10
+",a8cb3e9d5f51131427020c1a22bf3fed03dc48c49ecea666556d60af0bb72236,True,ok,,9,0,1,,22383883,23068672,59,b2f3cdc0-05fa-4160-ba02-284b914ed909,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,answers/human_mart/C4/D3.sql,False,[]
+C4/D4/human/n/a/2,9af1a7d0a55f,2026-12-20 01:00:59.703652+00:00,C4,D4,2,n/a,human,"-- D4（C4: 公開層の中で解ける）: 税額・送料は Mart の fct_orders に列としてある（Graph のプロパティと Measures にはない）
+select
+    m.member_rank,
+    count(*) as orders,
+    sum(o.tax_amount) as tax_amount,
+    sum(o.shipping_fee) as shipping_fee,
+    round(sum(o.shipping_fee) / count(*), 2) as shipping_fee_per_order
+from `${PROJECT_ID}`.`c4_mart`.`fct_orders` as o
+inner join `${PROJECT_ID}`.`c4_mart`.`dim_member` as m using (person_key)
+where not o.is_cancelled
+group by m.member_rank
+",39d043b37c931b6264b12ca3677fd30a5c1d0a76910a4506081eae05d02874ce,True,ok,,10,1,0,,1293635,20971520,32,2ed77e50-48b4-4212-a3a6-508d3689b43c,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,answers/human_mart/C4/D4.sql,False,[]
+C0/D1/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:01:41.228074+00:00,C0,D1,4,kc_import,gemini,"WITH first_sessions AS
+  (SELECT s.user_pseudo_id,
+          s.traffic_campaign AS campaign,
+          ROW_NUMBER() OVER (PARTITION BY s.user_pseudo_id
+                             ORDER BY s.session_start_at ASC, s.session_key ASC) AS rn
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+   WHERE s.session_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND s.user_pseudo_id IS NOT NULL ),
+     target_devices AS
+  (SELECT fs.user_pseudo_id,
+          fs.campaign
+   FROM first_sessions AS fs
+   WHERE fs.rn = 1 ),
+     device_orders AS
+  (SELECT o.user_pseudo_id,
+          SUM(o.merchandise_amount) AS sales_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.is_cancelled = FALSE
+     AND o.user_pseudo_id IS NOT NULL
+   GROUP BY o.user_pseudo_id)
+SELECT td.campaign,
+       COUNT(DISTINCT td.user_pseudo_id) AS devices,
+       COUNT(DISTINCT CASE
+                          WHEN dord.user_pseudo_id IS NOT NULL THEN td.user_pseudo_id
+                      END) AS buyer_devices,
+       COALESCE(SUM(dord.sales_amount), 0) AS sales_amount
+FROM target_devices AS td
+LEFT JOIN device_orders AS dord ON td.user_pseudo_id = dord.user_pseudo_id
+GROUP BY td.campaign
+ORDER BY devices DESC",132bca0c843fd50f5f0aa2b2b440c83dcddaf3f9711b5db821fff5dfd041ca4c,True,ok,,30,1,3,,28664102,29360128,1583,9d05fa59-1bd8-4b8c-a918-ebfefffc4ffb,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C0/D1/kc_import_4.json,False,[]
+C0/D1/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:02:01.639245+00:00,C0,D1,5,kc_import,gemini,"WITH first_sessions AS
+  (SELECT s.user_pseudo_id,
+          s.traffic_campaign AS campaign
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+   WHERE s.session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' QUALIFY ROW_NUMBER() OVER (PARTITION BY s.user_pseudo_id
+                                                                                                   ORDER BY s.session_start_at ASC, s.session_key ASC) = 1 ),
+     valid_orders AS
+  (SELECT o.user_pseudo_id,
+          SUM(o.merchandise_amount) AS device_sales_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.is_cancelled = FALSE
+     AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY o.user_pseudo_id)
+SELECT fs.campaign,
+       COUNT(DISTINCT fs.user_pseudo_id) AS devices,
+       COUNT(DISTINCT vo.user_pseudo_id) AS buyer_devices,
+       COALESCE(SUM(vo.device_sales_amount), 0) AS sales_amount
+FROM first_sessions AS fs
+LEFT JOIN valid_orders AS vo ON fs.user_pseudo_id = vo.user_pseudo_id
+GROUP BY fs.campaign
+ORDER BY devices DESC",a8b3e0663891b7f7a0879d1c0be54de0c6393664c3b7e798bf469e464423a3b3,True,ok,,21,1,2,,28701550,29360128,1519,ddc74fcc-cf4c-4213-92b0-8f93828ac1ad,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C0/D1/kc_import_5.json,False,[]
+C0/D1/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:02:23.448981+00:00,C0,D1,6,kc_import,gemini,"WITH first_sessions AS
+  (SELECT s.user_pseudo_id,
+          s.traffic_campaign AS campaign,
+          ROW_NUMBER() OVER (PARTITION BY s.user_pseudo_id
+                             ORDER BY s.session_start_at ASC, s.session_key ASC) AS rn
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+   WHERE s.session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     device_campaign AS
+  (SELECT user_pseudo_id,
+          campaign
+   FROM first_sessions
+   WHERE rn = 1 ),
+     device_sales AS
+  (SELECT o.user_pseudo_id,
+          SUM(o.merchandise_amount) AS sales_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.is_cancelled = FALSE
+   GROUP BY o.user_pseudo_id)
+SELECT dc.campaign,
+       COUNT(DISTINCT dc.user_pseudo_id) AS devices,
+       COUNT(DISTINCT ds.user_pseudo_id) AS buyer_devices,
+       COALESCE(SUM(ds.sales_amount), 0) AS sales_amount
+FROM device_campaign AS dc
+LEFT JOIN device_sales AS ds ON dc.user_pseudo_id = ds.user_pseudo_id
+GROUP BY dc.campaign
+ORDER BY devices DESC",798ef3fd52a8720930d2405ce8814a1717c13fed05caf78c0eb21416d848a8ad,True,ok,,26,1,3,,28664102,29360128,1595,52dcfb63-78d4-48ee-803b-33114b027d21,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C0/D1/kc_import_6.json,False,[]
+C0/D2/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:02:37.461968+00:00,C0,D2,4,kc_import,gemini,"SELECT v.item_variant,
+       COUNT(*) AS item_views,
+       COUNT(DISTINCT v.user_pseudo_id) AS devices
+FROM `dbt-gcp-enhance.c1_star.fct_item_views` AS v
+WHERE v.view_date BETWEEN '2020-11-01' AND '2021-01-31'
+  AND v.item_variant IS NOT NULL
+  AND TRIM(v.item_variant) != ''
+  AND LOWER(v.item_variant) != '(not set)'
+GROUP BY v.item_variant
+ORDER BY item_views DESC",21eee6b08f1cd19cca87ef88ee23db2550c4b9354bf29fb8021ea02e88df7912,True,ok,,10,0,0,,78836046,79691776,604,c2b8ce83-0f61-4fbd-af61-73e5a02ff625,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C0/D2/kc_import_4.json,False,[]
+C0/D2/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:02:52.325768+00:00,C0,D2,5,kc_import,gemini,"SELECT v.item_variant,
+       COUNT(*) AS item_views,
+       COUNT(DISTINCT v.user_pseudo_id) AS devices
+FROM `dbt-gcp-enhance.c1_star.fct_item_views` AS v
+WHERE v.view_date BETWEEN '2020-11-01' AND '2021-01-31'
+  AND v.item_variant IS NOT NULL
+  AND TRIM(v.item_variant) != ''
+  AND LOWER(v.item_variant) != '(not set)'
+GROUP BY v.item_variant
+ORDER BY item_views DESC",21eee6b08f1cd19cca87ef88ee23db2550c4b9354bf29fb8021ea02e88df7912,True,ok,,10,0,0,,78836046,79691776,787,4af504b8-c79a-45c0-8841-3c94a8a2a27f,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C0/D2/kc_import_5.json,False,[]
+C0/D2/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:03:06.532646+00:00,C0,D2,6,kc_import,gemini,"SELECT v.item_variant,
+       COUNT(*) AS item_views,
+       COUNT(DISTINCT v.user_pseudo_id) AS devices
+FROM `dbt-gcp-enhance.c1_star.fct_item_views` AS v
+WHERE v.view_date BETWEEN '2020-11-01' AND '2021-01-31'
+  AND v.item_variant IS NOT NULL
+  AND v.item_variant != ''
+  AND LOWER(v.item_variant) != '(not set)'
+GROUP BY v.item_variant
+ORDER BY item_views DESC",284dc61f5f480f4d731b1219cc27452a8d6fa37ecd3ec3e9ca2893e4586eedc9,True,ok,,10,0,0,,78836046,79691776,1410,8ce2f60e-dd96-4bd7-b2aa-843b7ec1beb1,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C0/D2/kc_import_6.json,False,[]
+C0/D3/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:03:22.126695+00:00,C0,D3,4,kc_import,gemini,"SELECT ROW_NUMBER() OVER (
+                          ORDER BY COUNT(*) DESC, s.landing_page ASC) AS rank_no,
+                         s.landing_page,
+                         COUNT(*) AS sessions,
+                         ROUND(SAFE_DIVIDE(SUM(s.page_view_count), COUNT(*)), 4) AS page_views_per_session
+FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+WHERE s.session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+GROUP BY s.landing_page
+ORDER BY rank_no
+LIMIT 10",98bcedec74b47e7c80bc80814d276dfde271a938b35f9b90faaff3c6fe268ef2,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,10,0,0,,25264915,26214400,208,d38d182f-3800-4701-a88a-58073ed9397c,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C0/D3/kc_import_4.json,False,[]
+C0/D3/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:03:39.327689+00:00,C0,D3,5,kc_import,gemini,"WITH aggregated AS
+  (SELECT s.landing_page,
+          COUNT(*) AS sessions,
+          ROUND(SAFE_DIVIDE(SUM(s.page_view_count), COUNT(*)), 4) AS page_views_per_session
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+   WHERE s.session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY s.landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY a.sessions DESC, a.landing_page ASC) AS rank_no,
+                         a.landing_page,
+                         a.sessions,
+                         a.page_views_per_session
+FROM aggregated AS a
+ORDER BY a.sessions DESC,
+         a.landing_page ASC
+LIMIT 10",78e517d958bcbee718013be7c607654683c07bcc5be472ea9d7fbfde0e84acf3,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,16,0,1,,25264915,26214400,219,d84f6578-f6ce-4751-a8f4-a2b12bde3de4,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C0/D3/kc_import_5.json,False,[]
+C0/D3/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:03:54.173452+00:00,C0,D3,6,kc_import,gemini,"SELECT ROW_NUMBER() OVER (
+                          ORDER BY COUNT(*) DESC, s.landing_page ASC) AS rank_no,
+                         s.landing_page,
+                         COUNT(*) AS sessions,
+                         ROUND(AVG(s.page_view_count), 4) AS page_views_per_session
+FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+WHERE s.session_date BETWEEN '2020-11-01' AND '2021-01-31'
+GROUP BY s.landing_page
+ORDER BY sessions DESC,
+         s.landing_page ASC
+LIMIT 10",0d45b95ff7ad454d4c2596662d8cbda212137cc06e6301c2709be48337889097,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,11,0,0,,25264915,26214400,229,f1bddd2b-0efb-4052-b812-0a61a7c794e5,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C0/D3/kc_import_6.json,False,[]
+C0/D4/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:04:09.330771+00:00,C0,D4,4,kc_import,gemini,"SELECT m.member_rank,
+       COUNT(*) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(*)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance`.`c1_star`.`fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance`.`c1_star`.`dim_member` AS m ON o.person_key = m.person_key
+WHERE o.is_cancelled = FALSE
+  AND o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+GROUP BY m.member_rank
+ORDER BY orders DESC",92112da8e72e6067c6a94f3663ad1ca9e2e587de4c6de920daa86cff289e503b,True,ok,,11,1,0,,1331083,20971520,24,73502fa0-040a-4e15-8d3c-028bfb346ab5,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C0/D4/kc_import_4.json,False,[]
+C0/D4/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:04:26.432660+00:00,C0,D4,5,kc_import,gemini,"SELECT m.member_rank,
+       COUNT(*) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(*)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND o.is_cancelled = FALSE
+GROUP BY m.member_rank
+ORDER BY orders DESC",2567c6ec98c5019a88669bbbe0d1615f4140c6c68bc9c9a0adfeaced8099afe4,True,ok,,11,1,0,,1331083,20971520,37,d6fcd2ff-816e-40df-ab1f-d09391d22d56,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C0/D4/kc_import_5.json,False,[]
+C0/D4/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:04:41.989881+00:00,C0,D4,6,kc_import,gemini,"SELECT m.member_rank AS member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.is_cancelled = FALSE
+  AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+GROUP BY m.member_rank
+ORDER BY orders DESC",a3d3eb0708740df57be6d02cc94428af27b051dcc4c1731ebfb4e91bcef36189,True,ok,,11,1,0,,1368810,20971520,24,b866052f-6b75-48db-a9fa-bd83826aefa4,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C0/D4/kc_import_6.json,False,[]
+C1/D1/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:04:59.920863+00:00,C1,D1,4,kc_import,gemini,"WITH first_sessions AS
+  (SELECT s.user_pseudo_id,
+          s.traffic_campaign AS campaign,
+          ROW_NUMBER() OVER (PARTITION BY s.user_pseudo_id
+                             ORDER BY s.session_start_at ASC, s.session_key ASC) AS rn
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+   WHERE s.session_date BETWEEN '2020-11-01' AND '2021-01-31' ),
+     device_first_campaign AS
+  (SELECT user_pseudo_id,
+          campaign
+   FROM first_sessions
+   WHERE rn = 1 ),
+     device_orders AS
+  (SELECT o.user_pseudo_id,
+          SUM(o.merchandise_amount) AS sales_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.is_cancelled = FALSE
+   GROUP BY o.user_pseudo_id)
+SELECT dfc.campaign,
+       COUNT(DISTINCT dfc.user_pseudo_id) AS devices,
+       COUNT(DISTINCT d_ord.user_pseudo_id) AS buyer_devices,
+       COALESCE(SUM(d_ord.sales_amount), 0) AS sales_amount
+FROM device_first_campaign AS dfc
+LEFT JOIN device_orders AS d_ord ON dfc.user_pseudo_id = d_ord.user_pseudo_id
+GROUP BY dfc.campaign
+ORDER BY sales_amount DESC,
+         devices DESC",c945ed709e05047f5ec519ecadd5c31b330cd309997a7e8fa1cd1af8adec7dd3,True,ok,,27,1,3,,28664102,29360128,1335,1a8425ea-2cda-4c60-9d4c-ecd37a0b238b,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C1/D1/kc_import_4.json,False,[]
+C1/D1/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:05:21.424569+00:00,C1,D1,5,kc_import,gemini,"WITH first_session AS
+  (SELECT s.user_pseudo_id,
+          s.traffic_campaign AS campaign
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+   WHERE s.session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' QUALIFY ROW_NUMBER() OVER (PARTITION BY s.user_pseudo_id
+                                                                                                   ORDER BY s.session_start_at ASC, s.session_key ASC) = 1 ),
+     valid_orders AS
+  (SELECT o.user_pseudo_id,
+          o.order_id,
+          o.merchandise_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.is_cancelled = FALSE )
+SELECT fs.campaign,
+       COUNT(DISTINCT fs.user_pseudo_id) AS devices,
+       COUNT(DISTINCT CASE
+                          WHEN vo.order_id IS NOT NULL THEN fs.user_pseudo_id
+                      END) AS buyer_devices,
+       COALESCE(SUM(vo.merchandise_amount), 0) AS sales_amount
+FROM first_session AS fs
+LEFT JOIN valid_orders AS vo ON fs.user_pseudo_id = vo.user_pseudo_id
+GROUP BY fs.campaign
+ORDER BY sales_amount DESC,
+         devices DESC",6c53c9fddb6be0a7ffb9b890b9bfeae8336d07e0d6cd8c21dd70a5652cef271c,True,ok,,23,1,2,,28701829,29360128,1816,39839df3-4bbc-4b2d-a766-f73186ea216c,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C1/D1/kc_import_5.json,False,[]
+C1/D1/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:05:40.323866+00:00,C1,D1,6,kc_import,gemini,"WITH first_session AS
+  (SELECT s.user_pseudo_id,
+          s.traffic_campaign AS campaign
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+   WHERE s.session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' QUALIFY ROW_NUMBER() OVER (PARTITION BY s.user_pseudo_id
+                                                                                                   ORDER BY s.session_start_at ASC, s.session_key ASC) = 1 ),
+     device_orders AS
+  (SELECT o.user_pseudo_id,
+          SUM(o.merchandise_amount) AS sales_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.is_cancelled = FALSE
+     AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY o.user_pseudo_id)
+SELECT fs.campaign,
+       COUNT(DISTINCT fs.user_pseudo_id) AS devices,
+       COUNT(DISTINCT do.user_pseudo_id) AS buyer_devices,
+       COALESCE(SUM(do.sales_amount), 0) AS sales_amount
+FROM first_session AS fs
+LEFT JOIN device_orders AS DO ON fs.user_pseudo_id = do.user_pseudo_id
+GROUP BY fs.campaign
+ORDER BY devices DESC",a0e673f5dbee845ee50e5b01cfb73a2d2b49b18a0c4d3b790e4df616297b1738,True,ok,,21,1,2,,28701550,29360128,1306,b732f6eb-6ad6-402b-b69e-c7a3b9363909,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C1/D1/kc_import_6.json,False,[]
+C1/D2/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:05:55.427283+00:00,C1,D2,4,kc_import,gemini,"SELECT fct_item_views_item_variant AS item_variant,
+       AGG(fct_item_views_item_view_count) AS item_views,
+       AGG(fct_item_views_item_view_device_count) AS devices
+FROM GRAPH_EXPAND(""dbt-gcp-enhance.c1_star.c1_graph"", start_node => ""fct_item_views"")
+WHERE fct_item_views_view_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND fct_item_views_item_variant IS NOT NULL
+  AND fct_item_views_item_variant != ''
+  AND LOWER(fct_item_views_item_variant) != '(not set)'
+GROUP BY item_variant
+ORDER BY item_views DESC",c4339e457de3731d49d10d7e209a1ae5603546a1002569b481c3f74e7d511a56,True,ok,,10,0,0,,178215545,178257920,1332,c844ad05-0f4c-452a-98d3-541e914a6be1,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C1/D2/kc_import_4.json,False,[]
+C1/D2/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:06:12.824892+00:00,C1,D2,5,kc_import,gemini,"SELECT fct_item_views_item_variant AS item_variant,
+       AGG(fct_item_views_item_view_count) AS item_views,
+       AGG(fct_item_views_item_view_device_count) AS devices
+FROM GRAPH_EXPAND(""dbt-gcp-enhance.c1_star.c1_graph"", start_node => ""fct_item_views"")
+WHERE fct_item_views_view_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND fct_item_views_item_variant IS NOT NULL
+  AND fct_item_views_item_variant != ''
+  AND fct_item_views_item_variant != '(not set)'
+GROUP BY item_variant
+ORDER BY item_views DESC",b88e0c4ace32c0515b768f52a76f968cb1895743ab705b870b7fb7de069e9220,True,ok,,10,0,0,,178215545,178257920,1505,70b0b1ca-dc00-4fcf-9bec-18624ea787a1,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C1/D2/kc_import_5.json,False,[]
+C1/D2/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:06:30.523110+00:00,C1,D2,6,kc_import,gemini,"SELECT fct_item_views_item_variant AS item_variant,
+       AGG(fct_item_views_item_view_count) AS item_views,
+       AGG(fct_item_views_item_view_device_count) AS devices
+FROM GRAPH_EXPAND(""dbt-gcp-enhance.c1_star.c1_graph"", start_node => ""fct_item_views"")
+WHERE fct_item_views_view_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND fct_item_views_item_variant IS NOT NULL
+  AND TRIM(fct_item_views_item_variant) != ''
+  AND LOWER(fct_item_views_item_variant) != '(not set)'
+GROUP BY item_variant
+ORDER BY item_views DESC",897187fa0542a43b0b59a26480ad100f43e75db7291c97a56ccc0276190d06a2,True,ok,,10,0,0,,178215545,178257920,1870,ffc8bbbb-ba08-469b-9096-561bcc86e01f,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C1/D2/kc_import_6.json,False,[]
+C1/D3/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:06:47.437289+00:00,C1,D3,4,kc_import,gemini,"WITH session_stats AS
+  (SELECT fct_sessions_landing_page AS landing_page,
+          AGG(fct_sessions_session_count) AS sessions,
+          AGG(fct_sessions_page_view_total) AS total_page_views
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c1_star.c1_graph"", start_node => ""fct_sessions"")
+   WHERE fct_sessions_session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY fct_sessions_landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY sessions DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         sessions,
+                         ROUND(SAFE_DIVIDE(total_page_views, sessions), 4) AS page_views_per_session
+FROM session_stats
+ORDER BY rank_no ASC
+LIMIT 10",6f30e465b5f38c061eb3c89ac41ad924ee299c017a658d2aad2a4f58c1dfbc2a,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,15,0,1,,36630307,104857600,1488,746f507a-c7f1-4eac-9d52-a3098d27082d,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C1/D3/kc_import_4.json,False,[]
+C1/D3/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:07:04.022163+00:00,C1,D3,5,kc_import,gemini,"WITH aggregated AS
+  (SELECT fct_sessions_landing_page AS landing_page,
+          AGG(fct_sessions_session_count) AS sessions,
+          AGG(fct_sessions_page_view_total) AS total_page_views
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c1_star.c1_graph"", start_node => ""fct_sessions"")
+   WHERE fct_sessions_session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY fct_sessions_landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY sessions DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         sessions,
+                         ROUND(SAFE_DIVIDE(total_page_views, sessions), 4) AS page_views_per_session
+FROM aggregated
+ORDER BY sessions DESC,
+         landing_page ASC
+LIMIT 10",d91d3c27b4712eb606e879ef6d07d03ad0fd06c2a50c71627d9ab986d374a377,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,16,0,1,,36630307,104857600,1045,dd723efe-d9a3-4fce-a898-43bad47da173,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C1/D3/kc_import_5.json,False,[]
+C1/D3/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:07:21.635322+00:00,C1,D3,6,kc_import,gemini,"WITH aggregated AS
+  (SELECT fct_sessions_landing_page AS landing_page,
+          AGG(fct_sessions_session_count) AS sessions,
+          ROUND(SAFE_DIVIDE(AGG(fct_sessions_page_view_total), AGG(fct_sessions_session_count)), 4) AS page_views_per_session
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c1_star.c1_graph"", start_node => ""fct_sessions"")
+   WHERE fct_sessions_session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY fct_sessions_landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY sessions DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         sessions,
+                         page_views_per_session
+FROM aggregated
+ORDER BY rank_no
+LIMIT 10",1a30f1cb48f8b344fa5bb09ee5743a3b866f96b923cc53dd5f460170198aefb7,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,15,0,1,,36630307,104857600,1384,adb441ed-f304-4d59-b57a-38beb5ff2e6a,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C1/D3/kc_import_6.json,False,[]
+C1/D4/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:07:40.457063+00:00,C1,D4,4,kc_import,gemini,"SELECT m.member_rank AS member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.is_cancelled = FALSE
+  AND o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+GROUP BY m.member_rank
+ORDER BY orders DESC",d962ffc3810740d3c81b09360298613c632b1b1176fe48c1e13b22bae3644529,True,ok,,11,1,0,,1368810,20971520,30,0c09780b-8dc1-4901-baf8-f6dee62df535,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C1/D4/kc_import_4.json,False,[]
+C1/D4/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:07:55.857142+00:00,C1,D4,5,kc_import,gemini,"SELECT m.member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+WHERE NOT o.is_cancelled
+  AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+GROUP BY m.member_rank
+ORDER BY orders DESC",b8a516cd62ceededfab3ee4e6c24034fdeefdc049d75a470f7dc072ca0cf6db3,True,ok,,11,1,0,,1368810,20971520,43,8ae64d5d-a3a1-4038-9c13-7c38e0b9baca,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C1/D4/kc_import_5.json,False,[]
+C1/D4/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:08:11.317808+00:00,C1,D4,6,kc_import,gemini,"SELECT m.member_rank AS member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.is_cancelled = FALSE
+  AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+GROUP BY m.member_rank
+ORDER BY orders DESC",a3d3eb0708740df57be6d02cc94428af27b051dcc4c1731ebfb4e91bcef36189,True,ok,,11,1,0,,1368810,20971520,25,eea43938-1f12-41c0-8d7a-eeaedca9e987,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C1/D4/kc_import_6.json,False,[]
+C2/D1/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:08:47.758348+00:00,C2,D1,4,kc_import,gemini,"WITH device_first_campaign AS
+  (SELECT hub_device_hk_device_h AS hk_device_h,
+          ARRAY_AGG(nh_link_ga4_event_traffic_campaign
+                    ORDER BY nh_link_ga4_event_event_at ASC
+                    LIMIT 1)[SAFE_OFFSET(0)] AS campaign
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""nh_link_ga4_event"")
+   WHERE nh_link_ga4_event_event_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY hub_device_hk_device_h),
+     valid_orders AS
+  (SELECT DISTINCT hub_order_hk_order_h AS hk_order_h
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""sat_order_history"")
+   WHERE sat_order_history_ledts IS NULL
+     AND LOWER(sat_order_history_order_status) = 'completed' ),
+     order_devices AS
+  (SELECT DISTINCT lod.hub_order_hk_order_h AS hk_order_h,
+                   lod.hub_device_hk_device_h AS hk_device_h
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""link_order_device"") AS lod
+   INNER JOIN valid_orders AS vo ON lod.hub_order_hk_order_h = vo.hk_order_h),
+     order_sales AS
+  (SELECT hub_order_hk_order_h AS hk_order_h,
+          AGG(sat_order_line_history_line_amount_sum) AS order_sales_amount
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""sat_order_line_history"")
+   WHERE sat_order_line_history_ledts IS NULL
+   GROUP BY hub_order_hk_order_h)
+SELECT d.campaign,
+       COUNT(DISTINCT d.hk_device_h) AS devices,
+       COUNT(DISTINCT od.hk_device_h) AS buyer_devices,
+       COALESCE(SUM(os.order_sales_amount), 0) AS sales_amount
+FROM device_first_campaign AS d
+LEFT JOIN order_devices AS od ON d.hk_device_h = od.hk_device_h
+LEFT JOIN order_sales AS os ON od.hk_order_h = os.hk_order_h
+GROUP BY d.campaign
+ORDER BY devices DESC",73a0ab03bb95cc6be660bd0b105128baf79c5685b55ed1a48c96274cf236e9e9,True,ok,,33,3,4,,432262907,433061888,38726,0e270089-bb36-4f30-be6f-87a24a8f90f2,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C2/D1/kc_import_4.json,False,[]
+C2/D1/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:09:26.155209+00:00,C2,D1,5,kc_import,gemini,"WITH device_sessions AS
+  (SELECT nh_link_ga4_event_hk_device_h AS hk_device_h,
+          nh_link_ga4_event_event_date AS event_date,
+          nh_link_ga4_event_event_at AS event_at,
+          nh_link_ga4_event_traffic_campaign AS traffic_campaign
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""nh_link_ga4_event"")
+   WHERE nh_link_ga4_event_event_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     device_first_campaign AS
+  (SELECT hk_device_h,
+          COALESCE(ARRAY_AGG(traffic_campaign
+                             IGNORE NULLS
+                             ORDER BY event_at ASC
+                             LIMIT 1)[SAFE_OFFSET(0)], '(not set)') AS campaign
+   FROM device_sessions
+   GROUP BY hk_device_h),
+     valid_orders AS
+  (SELECT sat_order_history_hk_order_h AS hk_order_h
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""sat_order_history"")
+   WHERE sat_order_history_ledts IS NULL
+     AND sat_order_history_order_status = 'completed' ),
+     order_sales AS
+  (SELECT hub_order_hk_order_h AS hk_order_h,
+          AGG(sat_order_line_history_line_amount_sum) AS order_sales_amount
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""sat_order_line_history"")
+   WHERE sat_order_line_history_ledts IS NULL
+   GROUP BY hub_order_hk_order_h),
+     device_orders AS
+  (SELECT lod.hub_device_hk_device_h AS hk_device_h,
+          SUM(os.order_sales_amount) AS device_sales_amount
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""link_order_device"") AS lod
+   INNER JOIN valid_orders AS vo ON lod.hub_order_hk_order_h = vo.hk_order_h
+   INNER JOIN order_sales AS os ON lod.hub_order_hk_order_h = os.hk_order_h
+   GROUP BY lod.hub_device_hk_device_h)
+SELECT dfc.campaign,
+       COUNT(DISTINCT dfc.hk_device_h) AS devices,
+       COUNT(DISTINCT CASE
+                          WHEN do.hk_device_h IS NOT NULL THEN dfc.hk_device_h
+                      END) AS buyer_devices,
+       COALESCE(SUM(do.device_sales_amount), 0) AS sales_amount
+FROM device_first_campaign AS dfc
+LEFT JOIN device_orders AS DO ON dfc.hk_device_h = do.hk_device_h
+GROUP BY dfc.campaign
+ORDER BY devices DESC",08bec092177dcf5c6f8db09098d0a3ce447bbc3af3ded128d686915dfec4852e,True,ok,,43,3,5,,432262907,433061888,37303,3ed16490-93aa-439c-b402-12d77b23955b,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C2/D1/kc_import_5.json,False,[]
+C2/D1/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:09:58.518320+00:00,C2,D1,6,kc_import,gemini,"WITH device_sessions AS (
+  SELECT
+    hk_device_h,
+    session_date,
+    session_start_at,
+    traffic_campaign
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (d:hub_device)<-[:link_device_session_to_hub_device]-(:link_device_session)-[:link_device_session_to_hub_session]->(s:hub_session)<-[:session_attributes_to_hub_session]-(sa:session_attributes)
+    RETURN
+      d.hk_device_h AS hk_device_h,
+      sa.session_date AS session_date,
+      sa.session_start_at AS session_start_at,
+      sa.traffic_campaign AS traffic_campaign
+  )
+  WHERE session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+),
+target_devices AS (
+  SELECT
+    hk_device_h,
+    ARRAY_AGG(traffic_campaign ORDER BY session_start_at ASC LIMIT 1)[OFFSET(0)] AS campaign
+  FROM device_sessions
+  GROUP BY hk_device_h
+),
+device_orders AS (
+  SELECT
+    hk_device_h,
+    SUM(line_amount) AS sales_amount
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (d:hub_device)<-[:link_order_device_to_hub_device]-(:link_order_device)-[:link_order_device_to_hub_order]->(o:hub_order)<-[:sat_order_history_to_hub_order]-(so:sat_order_history),
+          (o)<-[:link_order_product_to_hub_order]-(op:link_order_product)<-[:sat_order_line_history_to_link_order_product]-(sol:sat_order_line_history)
+    WHERE so.ledts IS NULL
+      AND so.order_status = 'completed'
+      AND sol.ledts IS NULL
+    RETURN
+      d.hk_device_h AS hk_device_h,
+      sol.line_amount AS line_amount
+  )
+  GROUP BY hk_device_h
+)
+SELECT
+  td.campaign,
+  COUNT(DISTINCT td.hk_device_h) AS devices,
+  COUNT(DISTINCT do.hk_device_h) AS buyer_devices,
+  COALESCE(SUM(do.sales_amount), 0) AS sales_amount
+FROM target_devices AS td
+LEFT JOIN device_orders AS do
+  ON td.hk_device_h = do.hk_device_h
+GROUP BY td.campaign
+ORDER BY devices DESC",34cb003d92065c3458fbd6539ee9f39b616ea00f499b0f13cca7adebeb5c5b1e,True,ok,,51,,,"ParseError: Expecting ). Line 9, Col: 9.",300995605,301989888,25964,0a861159-89c9-49e4-addb-dc4ec5fd96e8,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C2/D1/kc_import_6.json,False,[]
+C2/D2/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:10:21.662228+00:00,C2,D2,4,kc_import,gemini,"SELECT nh_link_ga4_event_item_item_variant AS item_variant,
+       AGG(nh_link_ga4_event_item_ga4_event_item_count) AS item_views,
+       COUNT(DISTINCT hub_device_hk_device_h) AS devices
+FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""nh_link_ga4_event_item"")
+WHERE nh_link_ga4_event_event_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND LOWER(nh_link_ga4_event_event_name) = 'view_item'
+  AND nh_link_ga4_event_item_item_variant IS NOT NULL
+  AND TRIM(nh_link_ga4_event_item_item_variant) != ''
+  AND LOWER(nh_link_ga4_event_item_item_variant) != '(not set)'
+GROUP BY item_variant
+ORDER BY item_views DESC",dbf478cbdf0f3bd79336e3226ef722ec051b282cbd96199e249c47a8caf2ffa5,True,ok,,11,0,0,,957694812,958398464,3793,c0bbf170-fb45-40c2-a60c-b019865e0c78,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C2/D2/kc_import_4.json,False,[]
+C2/D2/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:10:41.574007+00:00,C2,D2,5,kc_import,gemini,"SELECT nh_link_ga4_event_item_item_variant AS item_variant,
+       AGG(nh_link_ga4_event_item_ga4_event_item_count) AS item_views,
+       COUNT(DISTINCT nh_link_ga4_event_hk_device_h) AS devices
+FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""nh_link_ga4_event_item"")
+WHERE LOWER(nh_link_ga4_event_event_name) = 'view_item'
+  AND nh_link_ga4_event_event_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND nh_link_ga4_event_item_item_variant IS NOT NULL
+  AND TRIM(nh_link_ga4_event_item_item_variant) != ''
+  AND LOWER(nh_link_ga4_event_item_item_variant) != '(not set)'
+GROUP BY item_variant
+ORDER BY item_views DESC",c6da456e176848a8f699365ee77116946bba835a47d8b7df0b07410a8bf89ae9,True,ok,,11,0,0,,957694812,958398464,9847,958c184a-18d8-42da-ac06-d83119635586,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C2/D2/kc_import_5.json,False,[]
+C2/D2/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:10:59.650478+00:00,C2,D2,6,kc_import,gemini,"SELECT t.nh_link_ga4_event_item_item_variant AS item_variant,
+       AGG(t.nh_link_ga4_event_item_ga4_event_item_count) AS item_views,
+       COUNT(DISTINCT t.nh_link_ga4_event_hk_device_h) AS devices
+FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""nh_link_ga4_event_item"") AS t
+WHERE LOWER(t.nh_link_ga4_event_event_name) = 'view_item'
+  AND t.nh_link_ga4_event_event_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND t.nh_link_ga4_event_item_item_variant IS NOT NULL
+  AND TRIM(t.nh_link_ga4_event_item_item_variant) != ''
+  AND LOWER(t.nh_link_ga4_event_item_item_variant) != '(not set)'
+GROUP BY item_variant
+ORDER BY item_views DESC",763df3a00e516c860e7d3e2d9e78fcaeb9cee178f2af1688fa509d1826f5de9d,True,ok,,11,0,0,,957694812,958398464,5931,424985d1-7524-4176-bdfc-3e4b23269586,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C2/D2/kc_import_6.json,False,[]
+C2/D3/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:11:20.985053+00:00,C2,D3,4,kc_import,gemini,"WITH landing_page_stats AS
+  (SELECT session_attributes_landing_page AS landing_page,
+          AGG(hub_session_session_count) AS sessions,
+          SUM(session_attributes_page_view_count) AS total_page_views
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""session_attributes"")
+   WHERE session_attributes_session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND session_attributes_landing_page IS NOT NULL
+   GROUP BY session_attributes_landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY sessions DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         sessions,
+                         ROUND(SAFE_DIVIDE(total_page_views, sessions), 4) AS page_views_per_session
+FROM landing_page_stats
+ORDER BY rank_no
+LIMIT 10",e009e5f191e51c9ec43e9acea478f8943dfe8116c273cfce5402e549bccca9ba,True,ok,,16,0,1,,556653809,556793856,16005,5ebda509-3b42-43d4-b220-d563dbb6c9ae,10,4821d3d75a4ccddeb909bdccea3d212b6f02fd50c16ba12fcbe13184d633205d,1,out/fbfb2f0f6a65/C2/D3/kc_import_4.json,False,[]
+C2/D3/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:11:42.449135+00:00,C2,D3,5,kc_import,gemini,"WITH landing_page_stats AS
+  (SELECT session_attributes_landing_page AS landing_page,
+          AGG(hub_session_session_count) AS sessions,
+          ROUND(SAFE_DIVIDE(SUM(session_attributes_page_view_count), AGG(hub_session_session_count)), 4) AS page_views_per_session
+   FROM GRAPH_EXPAND('dbt-gcp-enhance.c2_graph.c2_graph_ga4', start_node => 'session_attributes')
+   WHERE session_attributes_session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY sessions DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         sessions,
+                         page_views_per_session
+FROM landing_page_stats
+ORDER BY sessions DESC,
+         landing_page ASC
+LIMIT 10",defcb54f6ebb8ba9f57672f4a7c0c76bbded5da0cfa82debe121e952275d89db,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,16,0,1,,556653809,556793856,14967,08102945-21d7-40ae-9b5e-01deccad57f4,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C2/D3/kc_import_5.json,False,[]
+C2/D3/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:12:02.413530+00:00,C2,D3,6,kc_import,gemini,"WITH landing_page_stats AS
+  (SELECT session_attributes_landing_page AS landing_page,
+          AGG(hub_session_session_count) AS sessions,
+          SUM(session_attributes_page_view_count) AS total_page_views
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_ga4"", start_node => ""session_attributes"")
+   WHERE session_attributes_session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY sessions DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         sessions,
+                         ROUND(SAFE_DIVIDE(total_page_views, sessions), 4) AS page_views_per_session
+FROM landing_page_stats
+ORDER BY rank_no ASC
+LIMIT 10",7a76765f43b4ca24e4a59bb877eb578e25ad4ffae2fc79ca993e00cc9e11cd35,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,15,0,1,,556653809,556793856,15411,0c7e2aa3-3253-4983-ba37-f2df0f7235dc,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C2/D3/kc_import_6.json,False,[]
+C2/D4/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:12:28.647782+00:00,C2,D4,4,kc_import,gemini,"WITH order_member AS (
+  SELECT DISTINCT
+    hk_order_h,
+    tax_amount,
+    shipping_fee,
+    member_rank
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+          <-[:link_order_device_to_hub_order]-(:link_order_device)
+          -[:link_order_device_to_hub_device]->(d:hub_device)
+          <-[:link_member_device_to_hub_device]-(:link_member_device)
+          -[:link_member_device_to_hub_member]->(m:hub_member)
+          <-[:sal_member_to_hub_member]-(:sal_member)
+          -[:sal_member_to_master_hub_member]->(mm:hub_member)
+          <-[:sat_member_history_to_hub_member]-(sm:sat_member_history)
+    WHERE so.ledts IS NULL
+      AND so.order_status = 'completed'
+      AND so.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+      AND sm.ledts IS NULL
+    RETURN
+      o.hk_order_h AS hk_order_h,
+      so.tax_amount AS tax_amount,
+      so.shipping_fee AS shipping_fee,
+      sm.member_rank AS member_rank
+  )
+)
+SELECT
+  member_rank,
+  COUNT(hk_order_h) AS orders,
+  SUM(tax_amount) AS tax_amount,
+  SUM(shipping_fee) AS shipping_fee,
+  ROUND(SAFE_DIVIDE(SUM(shipping_fee), COUNT(hk_order_h)), 2) AS shipping_fee_per_order
+FROM order_member
+GROUP BY member_rank
+ORDER BY orders DESC",5f803712ad546883006d4b4178743611f2070c1ee0da8eb439849339ab07f096,True,ok,,36,,,"ParseError: Expecting ). Line 9, Col: 9.",17742397,209715200,556,7bad489d-70d1-4f3a-9d53-beede7273acb,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C2/D4/kc_import_4.json,False,[]
+C2/D4/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:12:55.459250+00:00,C2,D4,5,kc_import,gemini,"WITH order_member AS (
+  SELECT DISTINCT
+    hk_order_h,
+    member_rank,
+    tax_amount,
+    shipping_fee
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH
+      (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+      <-[:link_order_device_to_hub_order]-(:link_order_device)-[:link_order_device_to_hub_device]->(d:hub_device)
+      <-[:link_member_device_to_hub_device]-(:link_member_device)-[:link_member_device_to_hub_member]->(m:hub_member)
+      <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(mm:hub_member)
+      <-[:sat_member_history_to_hub_member]-(sm:sat_member_history)
+    WHERE
+      so.ledts IS NULL
+      AND so.order_status = 'completed'
+      AND so.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+      AND sm.ledts IS NULL
+    RETURN
+      o.hk_order_h AS hk_order_h,
+      sm.member_rank AS member_rank,
+      so.tax_amount AS tax_amount,
+      so.shipping_fee AS shipping_fee
+  )
+)
+SELECT
+  member_rank,
+  COUNT(DISTINCT hk_order_h) AS orders,
+  SUM(tax_amount) AS tax_amount,
+  SUM(shipping_fee) AS shipping_fee,
+  ROUND(SAFE_DIVIDE(SUM(shipping_fee), COUNT(DISTINCT hk_order_h)), 2) AS shipping_fee_per_order
+FROM order_member
+GROUP BY
+  member_rank
+ORDER BY
+  orders DESC",079a99639916e825d0e32ad19b9096a82df0c27e1b9e520c01b462922bcb0385,True,ok,,37,,,"ParseError: Expecting ). Line 9, Col: 9.",17742397,209715200,266,e2c2f3af-7d08-415f-9bb0-eb1126e73754,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C2/D4/kc_import_5.json,False,[]
+C2/D4/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:13:20.863929+00:00,C2,D4,6,kc_import,gemini,"SELECT
+  member_rank,
+  COUNT(DISTINCT hk_order_h) AS orders,
+  SUM(tax_amount) AS tax_amount,
+  SUM(shipping_fee) AS shipping_fee,
+  ROUND(SAFE_DIVIDE(SUM(shipping_fee), COUNT(DISTINCT hk_order_h)), 2) AS shipping_fee_per_order
+FROM GRAPH_TABLE(
+  `dbt-gcp-enhance.c2_graph.c2_graph`
+  MATCH
+    (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+    <-[:link_order_device_to_hub_order]-(:link_order_device)-[:link_order_device_to_hub_device]->(d:hub_device)
+    <-[:link_member_device_to_hub_device]-(:link_member_device)-[:link_member_device_to_hub_member]->(m:hub_member)
+    <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(mm:hub_member)
+    <-[:sat_member_history_to_hub_member]-(sm:sat_member_history)
+  WHERE
+    so.ledts IS NULL
+    AND so.order_status = 'completed'
+    AND so.order_date >= DATE '2020-11-01'
+    AND so.order_date < DATE '2021-02-01'
+    AND sm.ledts IS NULL
+  RETURN
+    o.hk_order_h AS hk_order_h,
+    sm.member_rank AS member_rank,
+    so.tax_amount AS tax_amount,
+    so.shipping_fee AS shipping_fee
+)
+GROUP BY member_rank
+ORDER BY orders DESC",353e789c191743ec6875925ed094b2aa5b192b7e2beefa51b80745574d3d43c7,True,ok,,28,,,"ParseError: Expecting ). Line 9, Col: 7.",17742397,209715200,581,bc295e12-4228-4230-8cf5-01abba6caef8,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C2/D4/kc_import_6.json,False,[]
+C4/D1/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:13:45.097549+00:00,C4,D1,4,kc_import,gemini,"WITH first_session AS
+  (SELECT s.user_pseudo_id,
+          ARRAY_AGG(s.traffic_campaign
+                    ORDER BY s.session_start_at ASC, s.ga_session_number ASC
+                    LIMIT 1)[OFFSET(0)] AS campaign
+   FROM `dbt-gcp-enhance.c4_mart.fct_sessions` AS s
+   WHERE s.session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND s.user_pseudo_id IS NOT NULL
+   GROUP BY s.user_pseudo_id),
+     device_orders AS
+  (SELECT o.user_pseudo_id,
+          SUM(o.merchandise_amount) AS sales_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+   WHERE o.is_cancelled = FALSE
+     AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY o.user_pseudo_id)
+SELECT fs.campaign,
+       COUNT(DISTINCT fs.user_pseudo_id) AS devices,
+       COUNT(DISTINCT CASE
+                          WHEN do.sales_amount IS NOT NULL THEN fs.user_pseudo_id
+                      END) AS buyer_devices,
+       COALESCE(SUM(do.sales_amount), 0) AS sales_amount
+FROM first_session AS fs
+LEFT JOIN device_orders AS DO ON fs.user_pseudo_id = do.user_pseudo_id
+GROUP BY fs.campaign
+ORDER BY sales_amount DESC,
+         devices DESC",f77d64091c95bca274e277b7cfc582adacbc823925a9e98fb14d14ca78283867,True,ok,,27,1,2,,20217190,20971520,3496,345b7074-f681-4625-a5e2-17b57fe53228,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C4/D1/kc_import_4.json,False,[]
+C4/D1/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:14:08.503728+00:00,C4,D1,5,kc_import,gemini,"WITH first_sessions AS
+  (SELECT s.user_pseudo_id,
+          s.traffic_campaign AS campaign,
+          ROW_NUMBER() OVER (PARTITION BY s.user_pseudo_id
+                             ORDER BY s.session_start_at ASC, s.session_key ASC) AS rn
+   FROM `dbt-gcp-enhance.c4_mart.fct_sessions` AS s
+   WHERE s.session_date BETWEEN '2020-11-01' AND '2021-01-31' ),
+     device_campaign AS
+  (SELECT user_pseudo_id,
+          campaign
+   FROM first_sessions
+   WHERE rn = 1 ),
+     valid_orders_by_device AS
+  (SELECT o.user_pseudo_id,
+          SUM(o.merchandise_amount) AS sales_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+   WHERE NOT o.is_cancelled
+   GROUP BY o.user_pseudo_id)
+SELECT dc.campaign,
+       COUNT(DISTINCT dc.user_pseudo_id) AS devices,
+       COUNT(DISTINCT vo.user_pseudo_id) AS buyer_devices,
+       COALESCE(SUM(vo.sales_amount), 0) AS sales_amount
+FROM device_campaign AS dc
+LEFT JOIN valid_orders_by_device AS vo ON dc.user_pseudo_id = vo.user_pseudo_id
+GROUP BY dc.campaign
+ORDER BY devices DESC",9a39f6963f4d6f4bbb1745d912cea42803f414f05a9411b8611f25ee36acf38f,True,ok,,26,1,3,,28664102,29360128,1735,1085572a-644b-442d-a844-233e963fe61c,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C4/D1/kc_import_5.json,False,[]
+C4/D1/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:14:28.451774+00:00,C4,D1,6,kc_import,gemini,"WITH first_sessions AS
+  (SELECT s.user_pseudo_id,
+          s.traffic_campaign AS campaign,
+          ROW_NUMBER() OVER (PARTITION BY s.user_pseudo_id
+                             ORDER BY s.session_start_at ASC, s.session_key ASC) AS rn
+   FROM `dbt-gcp-enhance.c4_mart.fct_sessions` AS s
+   WHERE s.session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     device_first_campaign AS
+  (SELECT fs.user_pseudo_id,
+          fs.campaign
+   FROM first_sessions AS fs
+   WHERE fs.rn = 1 ),
+     valid_orders AS
+  (SELECT o.user_pseudo_id,
+          SUM(o.merchandise_amount) AS device_sales_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+   WHERE o.is_cancelled = FALSE
+     AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY o.user_pseudo_id)
+SELECT dfc.campaign,
+       COUNT(DISTINCT dfc.user_pseudo_id) AS devices,
+       COUNT(DISTINCT vo.user_pseudo_id) AS buyer_devices,
+       COALESCE(SUM(vo.device_sales_amount), 0) AS sales_amount
+FROM device_first_campaign AS dfc
+LEFT JOIN valid_orders AS vo ON dfc.user_pseudo_id = vo.user_pseudo_id
+GROUP BY dfc.campaign
+ORDER BY sales_amount DESC,
+         devices DESC",0df9428ba5cf6d51f55ef70ffb7a084378c460a2a56863e8ca1a8624e19ea727,True,ok,,28,1,3,,28701550,29360128,1605,ebeac197-bcf9-43c1-957e-cd1f9cb80f37,5,ef17115208469485368146f65653cac17a9e4fe95aaec91d831aa0bacd8f2686,1,out/fbfb2f0f6a65/C4/D1/kc_import_6.json,False,[]
+C4/D2/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:14:45.243478+00:00,C4,D2,4,kc_import,gemini,"SELECT fct_item_views_item_variant AS item_variant,
+       AGG(fct_item_views_item_view_count) AS item_views,
+       AGG(fct_item_views_item_view_device_count) AS devices
+FROM GRAPH_EXPAND(""dbt-gcp-enhance.c4_mart.c4_graph"", start_node => ""fct_item_views"")
+WHERE fct_item_views_view_date BETWEEN '2020-11-01' AND '2021-01-31'
+  AND fct_item_views_item_variant IS NOT NULL
+  AND TRIM(fct_item_views_item_variant) != ''
+  AND LOWER(fct_item_views_item_variant) != '(not set)'
+GROUP BY item_variant
+ORDER BY item_views DESC",920bca81ac571c7da4a815d5bbb38a5fd89e57375f344a4eb03fdac34ce9db30,True,ok,,10,0,0,,178215545,178257920,1112,507b41ab-f096-4ed0-9f18-5e64222f2d27,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C4/D2/kc_import_4.json,False,[]
+C4/D2/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:15:01.190011+00:00,C4,D2,5,kc_import,gemini,"SELECT fct_item_views_item_variant AS item_variant,
+       AGG(fct_item_views_item_view_count) AS item_views,
+       AGG(fct_item_views_item_view_device_count) AS devices
+FROM GRAPH_EXPAND(""dbt-gcp-enhance.c4_mart.c4_graph"", start_node => ""fct_item_views"")
+WHERE fct_item_views_view_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND fct_item_views_item_variant IS NOT NULL
+  AND TRIM(fct_item_views_item_variant) != ''
+  AND LOWER(fct_item_views_item_variant) != '(not set)'
+GROUP BY item_variant
+ORDER BY item_views DESC",6e6c295420c690233cac4abda9487c0d5c24f75b91d3cbac1b40a2437d6d7637,True,ok,,10,0,0,,178215545,178257920,976,64231ff1-f4e5-4b63-97cf-cb508dd303ba,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C4/D2/kc_import_5.json,False,[]
+C4/D2/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:15:17.150070+00:00,C4,D2,6,kc_import,gemini,"SELECT fct_item_views_item_variant AS item_variant,
+       AGG(fct_item_views_item_view_count) AS item_views,
+       AGG(fct_item_views_item_view_device_count) AS devices
+FROM GRAPH_EXPAND(""dbt-gcp-enhance.c4_mart.c4_graph"", start_node => ""fct_item_views"")
+WHERE fct_item_views_view_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND fct_item_views_item_variant IS NOT NULL
+  AND TRIM(fct_item_views_item_variant) != ''
+  AND LOWER(fct_item_views_item_variant) != '(not set)'
+GROUP BY item_variant
+ORDER BY item_views DESC",6e6c295420c690233cac4abda9487c0d5c24f75b91d3cbac1b40a2437d6d7637,True,ok,,10,0,0,,178215545,178257920,1016,f4ea567a-3fc9-4fd8-84de-37624eca0af0,27,c25617bf6965d82d141eba952ffadd75b94ef10181488dce212c0a4d3ad54155,1,out/fbfb2f0f6a65/C4/D2/kc_import_6.json,False,[]
+C4/D3/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:15:35.214368+00:00,C4,D3,4,kc_import,gemini,"WITH landing_page_stats AS
+  (SELECT fct_sessions_landing_page AS landing_page,
+          AGG(fct_sessions_session_count) AS sessions,
+          ROUND(SAFE_DIVIDE(AGG(fct_sessions_page_view_total), AGG(fct_sessions_session_count)), 4) AS page_views_per_session
+   FROM GRAPH_EXPAND('dbt-gcp-enhance.c4_mart.c4_graph', start_node => 'fct_sessions')
+   WHERE fct_sessions_session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY fct_sessions_landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY sessions DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         sessions,
+                         page_views_per_session
+FROM landing_page_stats
+ORDER BY sessions DESC,
+         landing_page ASC
+LIMIT 10",922ac9b6a85a3362ad8a0191c9ee4f1326a866dcc1eb698e7bb82f8dbad98872,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,16,0,1,,36630307,104857600,1003,929686a2-762d-406e-8fbe-7d1cf2feb989,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C4/D3/kc_import_4.json,False,[]
+C4/D3/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:15:53.608384+00:00,C4,D3,5,kc_import,gemini,"WITH landing_page_stats AS
+  (SELECT fct_sessions_landing_page AS landing_page,
+          AGG(fct_sessions_session_count) AS sessions,
+          ROUND(SAFE_DIVIDE(AGG(fct_sessions_page_view_total), AGG(fct_sessions_session_count)), 4) AS page_views_per_session
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c4_mart.c4_graph"", start_node => ""fct_sessions"")
+   WHERE fct_sessions_session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY fct_sessions_landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY sessions DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         sessions,
+                         page_views_per_session
+FROM landing_page_stats
+ORDER BY rank_no ASC
+LIMIT 10",d3275a3b33acff14aff7a4d85d9b0c14b4f6749cec27d24c37051a4a37660cea,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,15,0,1,,36630307,104857600,1198,503424ff-208f-4177-badd-a50b3aff8a2a,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C4/D3/kc_import_5.json,False,[]
+C4/D3/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:16:10.921534+00:00,C4,D3,6,kc_import,gemini,"WITH agg_data AS
+  (SELECT fct_sessions_landing_page AS landing_page,
+          AGG(fct_sessions_session_count) AS sessions,
+          ROUND(SAFE_DIVIDE(AGG(fct_sessions_page_view_total), AGG(fct_sessions_session_count)), 4) AS page_views_per_session
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c4_mart.c4_graph"", start_node => ""fct_sessions"")
+   WHERE fct_sessions_session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY landing_page)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY sessions DESC, landing_page ASC) AS rank_no,
+                         landing_page,
+                         sessions,
+                         page_views_per_session
+FROM agg_data
+ORDER BY rank_no ASC
+LIMIT 10",33055d65445f4dfecd8873218132929f05b11ef02132b429ac1f05aafa1a555e,False,4位: landing_page: 答え NULL / 正解 https://www.googlemerchandisestore.com/; 4位: sessions: 答え 26446 / 正解 25969; 4位: page_views_per_session: 答え 0 / 正解 3.0953; 5位: landing_page: 答え https://www.googlemerchandisestore.com/ / 正解 https://shop.googlemerchandisestore.com/Google+Redesign/Shop+by+Brand/YouTube; 5位: sessions: 答え 25969 / 正解 23445 ...,,15,0,1,,36630307,104857600,1020,5445e3f8-420f-472b-a50f-e1ffde069d40,10,ced06f90a3b9ffb046256e6b42c16fdece7a8f589f352f16fcc9d43c59aec265,1,out/fbfb2f0f6a65/C4/D3/kc_import_6.json,False,[]
+C4/D4/gemini/kc_import/4,fbfb2f0f6a65,2026-12-20 01:16:29.847470+00:00,C4,D4,4,kc_import,gemini,"SELECT m.member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.is_cancelled = FALSE
+  AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+GROUP BY m.member_rank
+ORDER BY orders DESC",d39e61f2122d6d5d41ec300b533c935a2f0e055ad31c8fb3d8b40e33ea73088f,True,ok,,11,1,0,,1368810,20971520,34,6b420ed6-7a97-43ae-8d33-0a452e04e283,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C4/D4/kc_import_4.json,False,[]
+C4/D4/gemini/kc_import/5,fbfb2f0f6a65,2026-12-20 01:16:47.306470+00:00,C4,D4,5,kc_import,gemini,"SELECT m.member_rank AS member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND o.is_cancelled = FALSE
+  AND o.person_key IS NOT NULL
+GROUP BY m.member_rank
+ORDER BY orders DESC",ce408f3eaf20839ff4769c07b8c43f1aa25723003c4976588f3ac3a6e5e63dcc,True,ok,,12,1,0,,1368810,20971520,18,2b353e6d-8ab8-4c4c-8bcc-910d54dacbea,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C4/D4/kc_import_5.json,False,[]
+C4/D4/gemini/kc_import/6,fbfb2f0f6a65,2026-12-20 01:17:06.525485+00:00,C4,D4,6,kc_import,gemini,"SELECT m.member_rank,
+       COUNT(o.order_id) AS orders,
+       SUM(o.tax_amount) AS tax_amount,
+       SUM(o.shipping_fee) AS shipping_fee,
+       ROUND(SAFE_DIVIDE(SUM(o.shipping_fee), COUNT(o.order_id)), 2) AS shipping_fee_per_order
+FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON o.person_key = m.person_key
+WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+  AND NOT o.is_cancelled
+GROUP BY m.member_rank
+ORDER BY orders DESC",fe4a1f07d190b45526fe775ed1f23f562171d01b0bd2f5a59ce62d4c41e0ca2f,True,ok,,11,1,0,,1368810,20971520,23,2b137e11-8f7f-45ca-9601-cf773b3ba95b,4,f247cec54500185dfd65a644373caf4e50b09f1718096274f2d10205dded72d9,1,out/fbfb2f0f6a65/C4/D4/kc_import_6.json,False,[]
