@@ -1,0 +1,13 @@
+{
+  "dbt_graph_verify": {
+    "stg_orders": [
+      {"name": "order_id", "type": "INT64"},
+      {"name": "customer_id", "type": "INT64"},
+      {"name": "amount", "type": "NUMERIC"}
+    ],
+    "stg_customers": [
+      {"name": "customer_id", "type": "INT64"},
+      {"name": "customer_name", "type": "STRING"}
+    ]
+  }
+}

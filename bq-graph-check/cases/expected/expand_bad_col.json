@@ -1,0 +1,6 @@
+{
+  "case": "expand_bad_col",
+  "ok": false,
+  "error": "Unrecognized name: Orders_total_amountX; Did you mean Orders_total_amount? at [3:7]",
+  "schema": null
+}
