@@ -112,3 +112,55 @@ questions:
     ordered: true
     rank_column: rank_no
     tie_column: persons
+
+  # --- フェーズ C（複雑な問い。scripts/data/60_truth_phase_c.sql）---
+  X1:
+    truth_table: truth_x1
+    keys: [category]
+    values: [persons, lines, sales_amount]
+    optional: []
+    ordered: false
+    columns:
+      sales_amount: {tolerance: {abs: 0.01}}
+
+  X2:
+    truth_table: truth_x2
+    keys: [member_rank]
+    values: [persons, orders, gross_sales, refund_amount, refund_rate, sessions, sessions_per_person]
+    optional: []
+    ordered: false
+    columns:
+      gross_sales: {tolerance: {abs: 0.01}}
+      refund_amount: {tolerance: {abs: 0.01}}
+      refund_rate: {tolerance: {abs: 0.0001}}          # 正解は小数4桁で丸め
+      sessions_per_person: {tolerance: {abs: 0.0001}}  # 正解は小数4桁で丸め
+
+  X3:
+    # トップ5の順位を比べる。同じ注文数のペアどうしは順不同
+    truth_table: truth_x3
+    keys: []
+    values: [product_a, product_b, orders, return_order_rate]
+    optional: [rank_no]
+    ordered: true
+    rank_column: rank_no
+    tie_column: orders
+    columns:
+      return_order_rate: {tolerance: {abs: 0.0001}}
+
+  X4:
+    truth_table: truth_x4
+    keys: [hop]
+    values: [products, sales_amount]
+    optional: [seed_product_id]
+    ordered: false
+    columns:
+      sales_amount: {tolerance: {abs: 0.01}}
+
+  X5:
+    truth_table: truth_x5
+    keys: [member_rank]
+    values: [persons, avg_sessions_between]
+    optional: [sessions]
+    ordered: false
+    columns:
+      avg_sessions_between: {tolerance: {abs: 0.0001}}

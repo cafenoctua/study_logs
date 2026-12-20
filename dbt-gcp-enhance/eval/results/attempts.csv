@@ -15083,3 +15083,4147 @@ from price_changes as c
 left join version_quantities as q on q.product_version__product_id = c.product_id
 group by c.product_id, c.price_before, c.price_after
 ",6f73215372bc946b85c2b1af8f1be6643e01687e8c6c82c0a77a29861222fb59,True,ok,,51,2,3,,477827,20971520,15,5d72b1f3-b2d0-4ce3-afc2-e0f88ccb9d8a,294,ce708022ea009f7511071507997391d44b053d5b547e07a3d0373fb273aea4d9,1,answers/mf/C1/T2.sql,False,
+C0/X1/human/n/a/1,a35e1bae31aa,2026-12-15 10:55:45.638364+00:00,C0,X1,1,n/a,human,"-- X1（C0: スター + 素の SQL）: 注文した端末とは別の、同じ人物の端末で同じカテゴリを閲覧していた明細
+-- 端末 → 人物は fct_sessions（user_pseudo_id, person_key）から取る。閲覧は fct_item_views、カテゴリは dim_product
+with device_person as (
+    select distinct user_pseudo_id, person_key
+    from `${PROJECT_ID}`.`c1_star`.`fct_sessions`
+    where person_key is not null
+),
+
+person_views as (
+    select distinct dp.person_key, v.user_pseudo_id, p.category
+    from `${PROJECT_ID}`.`c1_star`.`fct_item_views` as v
+    inner join `${PROJECT_ID}`.`c1_star`.`dim_product` as p using (product_id)
+    inner join device_person as dp using (user_pseudo_id)
+),
+
+buyer_lines as (
+    select o.person_key, o.user_pseudo_id, l.order_line_id, l.line_amount, p.category
+    from `${PROJECT_ID}`.`c1_star`.`fct_order_lines` as l
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_orders` as o using (order_id)
+    inner join `${PROJECT_ID}`.`c1_star`.`dim_product` as p on p.product_id = l.product_id
+    where not o.is_cancelled and o.person_key is not null
+)
+
+select
+    b.category,
+    count(distinct b.person_key) as persons,
+    count(*) as lines,
+    sum(b.line_amount) as sales_amount
+from buyer_lines as b
+where exists (
+    select 1 from person_views as v
+    where v.person_key = b.person_key
+      and v.user_pseudo_id != b.user_pseudo_id
+      and v.category = b.category
+)
+group by b.category
+",8cdc7e3664cef882ca518a011a8c67f19084714ac810c2a39cf8e64de9e39f38,True,ok,,31,4,3,,107814493,108003328,821,d2887962-b840-45f5-bd1f-ebfc814023fb,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,answers/human/C0/X1.sql,False,
+C0/X2/human/n/a/1,a35e1bae31aa,2026-12-15 10:55:49.131319+00:00,C0,X2,1,n/a,human,"-- X2（C0: スター + 素の SQL）: 会員ランク別の人物数・注文数・売上・返金額・返金率・セッション数・1人あたりセッション数
+-- 注文・明細・返品・セッションは粒度が違うので、それぞれ人物ランク別に集計してから並べる（1回の JOIN で数えると fan-out する）
+with buyers as (
+    select distinct o.person_key, m.member_rank
+    from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+    inner join `${PROJECT_ID}`.`c1_star`.`dim_member` as m using (person_key)
+    where not o.is_cancelled
+),
+
+sales as (
+    select b.member_rank,
+           count(distinct b.person_key) as persons,
+           count(distinct o.order_id) as orders,
+           sum(l.line_amount) as gross_sales
+    from buyers as b
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_orders` as o on o.person_key = b.person_key and not o.is_cancelled
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_order_lines` as l on l.order_id = o.order_id
+    group by b.member_rank
+),
+
+refunds as (
+    select b.member_rank, sum(r.refund_amount) as refund_amount
+    from buyers as b
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_orders` as o on o.person_key = b.person_key and not o.is_cancelled
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_returns` as r on r.order_id = o.order_id
+    group by b.member_rank
+),
+
+sessions as (
+    select b.member_rank, count(*) as sessions
+    from buyers as b
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_sessions` as s on s.person_key = b.person_key
+    group by b.member_rank
+)
+
+select
+    s.member_rank,
+    s.persons,
+    s.orders,
+    s.gross_sales,
+    coalesce(r.refund_amount, 0) as refund_amount,
+    round(safe_divide(coalesce(r.refund_amount, 0), s.gross_sales), 4) as refund_rate,
+    coalesce(se.sessions, 0) as sessions,
+    round(coalesce(se.sessions, 0) / s.persons, 4) as sessions_per_person
+from sales as s
+left join refunds as r using (member_rank)
+left join sessions as se using (member_rank)
+",19d9e14fec436705378d380de0a013f67c6d66871e52146cc405f9d7dd35dc77,True,ok,,41,8,4,,2915834,52428800,166,9d74fcbc-cf77-4f18-9f8b-4d27c092bd1a,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,answers/human/C0/X2.sql,False,
+C0/X3/human/n/a/1,a35e1bae31aa,2026-12-15 10:55:51.785848+00:00,C0,X3,1,n/a,human,"-- X3（C0: スター + 素の SQL）: 同じ注文で一緒に買われた商品ペアのトップ5と、どちらかを返品した注文の割合
+-- 明細を注文で自己結合してペアを作る。同じ注文に同じ商品の明細が複数あるので、先に注文 × 商品にまとめる
+with order_products as (
+    select
+        l.order_id,
+        l.product_id,
+        logical_or(r.return_id is not null) as returned
+    from `${PROJECT_ID}`.`c1_star`.`fct_order_lines` as l
+    left join `${PROJECT_ID}`.`c1_star`.`fct_returns` as r using (order_line_id)
+    where not l.is_cancelled
+    group by l.order_id, l.product_id
+),
+
+pairs as (
+    select
+        a.product_id as product_a,
+        b.product_id as product_b,
+        count(*) as orders,
+        round(countif(a.returned or b.returned) / count(*), 4) as return_order_rate
+    from order_products as a
+    inner join order_products as b on a.order_id = b.order_id and a.product_id < b.product_id
+    group by product_a, product_b
+)
+
+select
+    row_number() over (order by orders desc, product_a, product_b) as rank_no,
+    product_a,
+    product_b,
+    orders,
+    return_order_rate
+from pairs
+qualify rank_no <= 5
+",c33053cfb6fe146aa3bc6926d950d28da989658ed44a9d6ffffee2eec9dc07e6,True,ok,,28,2,2,,401042,20971520,54,ccb94cc3-04de-4b26-b0ce-5ae393a26176,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,answers/human/C0/X3.sql,False,
+C0/X4/human/n/a/1,a35e1bae31aa,2026-12-15 10:55:54.376459+00:00,C0,X4,1,n/a,human,"-- X4（C0: スター + 素の SQL）: 売上が最大の商品から、共購買を2段までたどった到達範囲
+-- 段ごとに「注文 × 商品」の自己結合を1回ずつ書く。段数を増やすと自己結合も増える
+with op as (
+    select distinct order_id, product_id
+    from `${PROJECT_ID}`.`c1_star`.`fct_order_lines`
+    where not is_cancelled
+),
+
+sales as (
+    select product_id, sum(line_amount) as sales_amount
+    from `${PROJECT_ID}`.`c1_star`.`fct_order_lines`
+    where not is_cancelled
+    group by product_id
+),
+
+seed as (
+    select product_id from sales order by sales_amount desc, product_id limit 1
+),
+
+hop1 as (
+    select distinct b.product_id
+    from seed as s
+    inner join op as a on a.product_id = s.product_id
+    inner join op as b on b.order_id = a.order_id
+    where b.product_id != s.product_id
+),
+
+hop2 as (
+    select distinct b.product_id
+    from hop1 as h
+    inner join op as a on a.product_id = h.product_id
+    inner join op as b on b.order_id = a.order_id
+    where b.product_id not in (select product_id from seed)
+      and b.product_id not in (select product_id from hop1)
+),
+
+hops as (
+    select 1 as hop, product_id from hop1
+    union all
+    select 2 as hop, product_id from hop2
+)
+
+select
+    (select product_id from seed) as seed_product_id,
+    h.hop,
+    count(*) as products,
+    sum(s.sales_amount) as sales_amount
+from hops as h
+inner join sales as s using (product_id)
+group by h.hop
+",c5313a47a005c51dd2ba81b98c97648514930a81abcafdeff6603d1fb751a0c9,True,ok,,42,5,6,,473831,10485760,187,f5814618-f4eb-424a-9476-1789cbf561c3,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,answers/human/C0/X4.sql,False,
+C0/X5/human/n/a/1,a35e1bae31aa,2026-12-15 10:55:56.417048+00:00,C0,X5,1,n/a,human,"-- X5（C0: スター + 素の SQL）: 2回以上注文した人物の、1回目の注文のあとから2回目の注文までのセッション数（ランク別）
+-- 注文の順番は person_key で付ける（端末で付けると、別の端末の注文を見落とす）
+with numbered as (
+    select
+        o.person_key,
+        o.ordered_at,
+        row_number() over (partition by o.person_key order by o.ordered_at, o.order_id) as seq
+    from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+    where not o.is_cancelled and o.person_key is not null
+),
+
+windows as (
+    select
+        person_key,
+        max(if(seq = 1, ordered_at, null)) as first_at,
+        max(if(seq = 2, ordered_at, null)) as second_at
+    from numbered
+    group by person_key
+    having second_at is not null
+),
+
+per_person as (
+    select
+        w.person_key,
+        count(s.session_key) as sessions_between
+    from windows as w
+    left join `${PROJECT_ID}`.`c1_star`.`fct_sessions` as s
+        on s.person_key = w.person_key
+        and s.session_start_at > w.first_at
+        and s.session_start_at <= w.second_at
+    group by w.person_key
+)
+
+select
+    m.member_rank,
+    count(*) as persons,
+    sum(p.sessions_between) as sessions,
+    round(avg(p.sessions_between), 4) as avg_sessions_between
+from per_person as p
+inner join `${PROJECT_ID}`.`c1_star`.`dim_member` as m using (person_key)
+group by m.member_rank
+",618c911877934becad4b8237d9f5245426585000dd88773b18a8c067fbe65495,True,ok,,36,2,3,,16855428,31457280,3259,71178100-d31a-4f9f-9eb9-b783e9816e21,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,answers/human/C0/X5.sql,False,
+C1/X1/human/n/a/1,a35e1bae31aa,2026-12-15 10:55:59.132827+00:00,C1,X1,1,n/a,human,"-- X1（C1: スターの Graph、GQL）: 注文した端末とは別の、同じ人物の端末で同じカテゴリを閲覧していた明細
+-- 明細 → 注文 → 人物 と、閲覧 → セッション（人物）・閲覧 → 商品 を1つの MATCH でたどり、人物とカテゴリで突き合わせる
+-- セッションと人物の間にエッジはない（fct_sessions.person_key はプロパティ）ので、WHERE で person_key をそろえる
+with cross_lines as (
+    select distinct person_key, order_line_id, line_amount, category
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c1_star`.`c1_graph`
+        MATCH (p:dim_product)<-[]-(l:fct_order_lines)-[]->(o:fct_orders)-[]->(m:dim_member),
+              (vp:dim_product)<-[]-(:fct_item_views)-[]->(s:fct_sessions)
+        WHERE NOT o.is_cancelled
+          AND s.person_key = m.person_key
+          AND s.user_pseudo_id != o.user_pseudo_id
+          AND vp.category = p.category
+        COLUMNS (m.person_key, l.order_line_id, l.line_amount, p.category)
+    )
+)
+
+select
+    category,
+    count(distinct person_key) as persons,
+    count(*) as lines,
+    sum(line_amount) as sales_amount
+from cross_lines
+group by category
+",f21a0506f4611955eac1f3d4dde635e9b3570b0a05225ee26c8a694c681c162f,True,ok,,20,,,"ParseError: Expecting ). Line 8, Col: 13.",248624565,249561088,2337,083a229c-838b-498b-88a1-848ec017833c,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,answers/human/C1/X1.sql,False,
+C1/X2/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:00.916981+00:00,C1,X2,1,n/a,human,"-- X2（C1: Graph の Measures）: 会員ランク別の人物数・注文数・売上・返金額・返金率・セッション数・1人あたりセッション数
+-- 注文・明細・返品は GRAPH_EXPAND の Measures で、それぞれのキーの粒度で数える（fan-out しない）
+-- セッションは人物へのエッジがない（person_key はプロパティ）ので Measures では人物ランクに届かない。テーブルを SQL で JOIN する
+with orders as (
+    select
+        dim_member_member_rank as member_rank,
+        AGG(dim_member_person_count) as persons,
+        AGG(fct_orders_order_count) as orders
+    from GRAPH_EXPAND('${PROJECT_ID}.c1_star.c1_graph', start_node => 'fct_orders')
+    where dim_member_member_rank is not null and not fct_orders_is_cancelled
+    group by member_rank
+),
+
+sales as (
+    select dim_member_member_rank as member_rank, AGG(fct_order_lines_line_amount_not_cancelled) as gross_sales
+    from GRAPH_EXPAND('${PROJECT_ID}.c1_star.c1_graph', start_node => 'fct_order_lines')
+    where dim_member_member_rank is not null
+    group by member_rank
+),
+
+refunds as (
+    select dim_member_member_rank as member_rank, AGG(fct_returns_refund_amount_total) as refund_amount
+    from GRAPH_EXPAND('${PROJECT_ID}.c1_star.c1_graph', start_node => 'fct_returns')
+    where dim_member_member_rank is not null and not fct_orders_is_cancelled
+    group by member_rank
+),
+
+sessions as (
+    select m.member_rank, count(*) as sessions
+    from (
+        select distinct person_key
+        from `${PROJECT_ID}`.`c1_star`.`fct_orders`
+        where not is_cancelled and person_key is not null
+    ) as b
+    inner join `${PROJECT_ID}`.`c1_star`.`dim_member` as m using (person_key)
+    inner join `${PROJECT_ID}`.`c1_star`.`fct_sessions` as s using (person_key)
+    group by m.member_rank
+)
+
+select
+    o.member_rank,
+    o.persons,
+    o.orders,
+    s.gross_sales,
+    coalesce(r.refund_amount, 0) as refund_amount,
+    round(safe_divide(coalesce(r.refund_amount, 0), s.gross_sales), 4) as refund_rate,
+    coalesce(se.sessions, 0) as sessions,
+    round(coalesce(se.sessions, 0) / o.persons, 4) as sessions_per_person
+from orders as o
+inner join sales as s using (member_rank)
+left join refunds as r using (member_rank)
+left join sessions as se using (member_rank)
+",e0cb5e804ceea2689fd00c5330b86062fd95693829ac94062eddc705c2bd813f,True,ok,,45,5,4,,3075493,104857600,164,7d6d725b-d26e-4374-9d28-a23d72137a79,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,answers/human/C1/X2.sql,False,
+C1/X3/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:02.691911+00:00,C1,X3,1,n/a,human,"-- X3（C1: スターの Graph、GQL）: 同じ注文で一緒に買われた商品ペアのトップ5と、どちらかを返品した注文の割合
+-- 商品 ← 明細 → 注文 ← 明細 → 商品 を1つの MATCH で書く。返品は明細へのエッジがない（order_line_id はプロパティ）ので、
+-- 返品のあった注文 × 商品を別の MATCH で取り、SQL で付ける
+with pair_orders as (
+    select distinct product_a, product_b, order_id
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c1_star`.`c1_graph`
+        MATCH (a:dim_product)<-[]-(la:fct_order_lines)-[]->(o:fct_orders)<-[]-(lb:fct_order_lines)-[]->(b:dim_product)
+        WHERE NOT o.is_cancelled AND a.product_id < b.product_id
+        COLUMNS (a.product_id AS product_a, b.product_id AS product_b, o.order_id)
+    )
+),
+
+returned as (
+    select distinct order_id, product_id
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c1_star`.`c1_graph`
+        MATCH (o:fct_orders)<-[]-(r:fct_returns)-[]->(p:dim_product)
+        COLUMNS (o.order_id, p.product_id)
+    )
+),
+
+pairs as (
+    select
+        po.product_a,
+        po.product_b,
+        count(*) as orders,
+        round(countif(ra.order_id is not null or rb.order_id is not null) / count(*), 4) as return_order_rate
+    from pair_orders as po
+    left join returned as ra on ra.order_id = po.order_id and ra.product_id = po.product_a
+    left join returned as rb on rb.order_id = po.order_id and rb.product_id = po.product_b
+    group by po.product_a, po.product_b
+)
+
+select
+    row_number() over (order by orders desc, product_a, product_b) as rank_no,
+    product_a,
+    product_b,
+    orders,
+    return_order_rate
+from pairs
+qualify rank_no <= 5
+",0fb6b1abbd7c9b76d2abf6b5fa69ccf32b5c89a183223d96b64f18d34a63fb5f,True,ok,,36,,,"ParseError: Expecting ). Line 8, Col: 13.",447505,104857600,88,fe2c5e6d-bbc7-4229-bd31-035247517542,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,answers/human/C1/X3.sql,False,
+C1/X4/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:04.966653+00:00,C1,X4,1,n/a,human,"-- X4（C1: スターの Graph、GQL）: 売上が最大の商品から、共購買を2段までたどった到達範囲
+-- 「商品 ← 明細 → 注文 ← 明細 → 商品」を1段とし、2段は同じパターンを2回つなげた MATCH で書く
+-- 起点の選び方と、段ごとの「まだ出ていない商品」の判定は SQL で行う（GQL の量化パスでは段ごとの除外を書けない）
+with sales as (
+    select product_id, sum(line_amount) as sales_amount
+    from `${PROJECT_ID}`.`c1_star`.`fct_order_lines`
+    where not is_cancelled
+    group by product_id
+),
+
+seed as (
+    select product_id from sales order by sales_amount desc, product_id limit 1
+),
+
+reach as (
+    select distinct h1_product_id, h2_product_id
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c1_star`.`c1_graph`
+        MATCH (s:dim_product)<-[]-(:fct_order_lines)-[]->(o1:fct_orders)<-[]-(:fct_order_lines)-[]->(h1:dim_product)
+              <-[]-(:fct_order_lines)-[]->(o2:fct_orders)<-[]-(:fct_order_lines)-[]->(h2:dim_product)
+        WHERE NOT o1.is_cancelled AND NOT o2.is_cancelled
+          AND s.product_id = (select product_id from seed)
+          AND h1.product_id != s.product_id
+        COLUMNS (h1.product_id AS h1_product_id, h2.product_id AS h2_product_id)
+    )
+),
+
+hop1 as (select distinct h1_product_id as product_id from reach),
+
+hop2 as (
+    select distinct h2_product_id as product_id
+    from reach
+    where h2_product_id not in (select product_id from seed)
+      and h2_product_id not in (select product_id from hop1)
+),
+
+hops as (
+    select 1 as hop, product_id from hop1
+    union all
+    select 2 as hop, product_id from hop2
+)
+
+select
+    (select product_id from seed) as seed_product_id,
+    h.hop,
+    count(*) as products,
+    sum(s.sales_amount) as sales_amount
+from hops as h
+inner join sales as s using (product_id)
+group by h.hop
+",a1d7e4fe4f781e07ff4047a0e259f2bcf0da7c8bb5d432e54257f6b365d2b431,True,ok,,41,,,"ParseError: Expecting ). Line 19, Col: 13.",672038,104857600,279,615153ee-997c-4906-8d2a-3877fa0af2ba,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,answers/human/C1/X4.sql,False,
+C1/X5/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:06.415589+00:00,C1,X5,1,n/a,human,"-- X5（C1: スターのテーブル。注文とセッションの時刻は Graph のプロパティにないので、Graph ではなくテーブルを SQL で JOIN する）: 2回以上注文した人物の、1回目の注文のあとから2回目の注文までのセッション数（ランク別）
+-- 注文の順番は person_key で付ける（端末で付けると、別の端末の注文を見落とす）
+with numbered as (
+    select
+        o.person_key,
+        o.ordered_at,
+        row_number() over (partition by o.person_key order by o.ordered_at, o.order_id) as seq
+    from `${PROJECT_ID}`.`c1_star`.`fct_orders` as o
+    where not o.is_cancelled and o.person_key is not null
+),
+
+windows as (
+    select
+        person_key,
+        max(if(seq = 1, ordered_at, null)) as first_at,
+        max(if(seq = 2, ordered_at, null)) as second_at
+    from numbered
+    group by person_key
+    having second_at is not null
+),
+
+per_person as (
+    select
+        w.person_key,
+        count(s.session_key) as sessions_between
+    from windows as w
+    left join `${PROJECT_ID}`.`c1_star`.`fct_sessions` as s
+        on s.person_key = w.person_key
+        and s.session_start_at > w.first_at
+        and s.session_start_at <= w.second_at
+    group by w.person_key
+)
+
+select
+    m.member_rank,
+    count(*) as persons,
+    sum(p.sessions_between) as sessions,
+    round(avg(p.sessions_between), 4) as avg_sessions_between
+from per_person as p
+inner join `${PROJECT_ID}`.`c1_star`.`dim_member` as m using (person_key)
+group by m.member_rank
+",ae5b6b6ad043b2a528709e343556a330b253a2e8e8a97ad44784a29dca476ea6,True,ok,,36,2,3,,16855428,31457280,3589,261605e0-4150-4e99-8a16-ba908b0d56ac,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,answers/human/C1/X5.sql,False,
+C2/X1/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:08.549361+00:00,C2,X1,1,n/a,human,"-- X1（C2: Raw Vault の上の Graph、GQL）: 注文した端末とは別の、同じ人物の端末で同じカテゴリを閲覧していた明細
+-- 明細 → 注文 → 端末 → 会員 → 代表の会員 と、閲覧 → イベント → 別の端末 → 会員 → 同じ代表の会員 を1つの MATCH でつなぐ
+-- カテゴリは商品の今の Satellite（ledts IS NULL）。同じ端末が同じ人物の2会員 ID に紐づくと同じ明細が何度も出るので、重複を除く
+with cross_lines as (
+    select distinct person_member_id, order_id, line_number, line_amount, category
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (s:sat_order_line_history)-[]->(l:link_order_product)-[]->(o:hub_order)<-[]-(so:sat_order_history),
+              (o)<-[]-(:link_order_device)-[]->(d:hub_device)<-[]-(:link_member_device)-[]->(:hub_member)
+                <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(pm:hub_member),
+              (l)-[]->(:hub_product)<-[]-(ps:sat_product_state_history),
+              (i:nh_link_ga4_event_item)-[]->(e:nh_link_ga4_event)-[]->(vd:hub_device)<-[]-(:link_member_device)-[]->(:hub_member)
+                <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(pm),
+              (i)-[]->(:hub_product)<-[]-(vps:sat_product_state_history)
+        WHERE s.ledts IS NULL AND so.ledts IS NULL AND ps.ledts IS NULL AND vps.ledts IS NULL
+          AND so.order_status != 'cancelled'
+          AND e.event_name = 'view_item'
+          AND vd.user_pseudo_id != d.user_pseudo_id
+          AND vps.category = ps.category
+        COLUMNS (pm.member_id AS person_member_id, o.order_id, l.line_number, s.line_amount, ps.category)
+    )
+)
+
+select
+    category,
+    count(distinct person_member_id) as persons,
+    count(*) as lines,
+    sum(line_amount) as sales_amount
+from cross_lines
+group by category
+",450a5b23cc9526c9118687c7f37eb50a6b30ad1ca18270ef121e627a98523183,True,ok,,26,,,"ParseError: Expecting ). Line 8, Col: 13.",754968511,754974720,11411,d7315b77-44d2-4cb4-ba14-d7fd6ae8d6a0,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,answers/human/C2/X1.sql,False,
+C2/X2/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:11.223634+00:00,C2,X2,1,n/a,human,"-- X2（C2: Raw Vault の上の Graph、GQL）: 会員ランク別の人物数・注文数・売上・返金額・返金率・セッション数・1人あたりセッション数
+-- 人物とランク（代表の会員の Satellite）を1つの MATCH で取り、明細・返品・セッションはそれぞれ別の MATCH で人物に届かせて、SQL で集計する
+-- 同じ端末が同じ人物の2会員 ID に紐づくと同じ明細・返品・セッションが2回出るので、キーで重複を除いてから数える
+with person_lines as (
+    select distinct person_member_id, member_rank, order_id, line_number, line_amount
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (s:sat_order_line_history)-[]->(l:link_order_product)-[]->(o:hub_order)<-[]-(so:sat_order_history),
+              (o)<-[]-(:link_order_device)-[]->(:hub_device)<-[]-(:link_member_device)-[]->(:hub_member)
+                <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(pm:hub_member)
+                <-[]-(sm:sat_member_history)
+        WHERE s.ledts IS NULL AND so.ledts IS NULL AND sm.ledts IS NULL AND so.order_status != 'cancelled'
+        COLUMNS (pm.member_id AS person_member_id, sm.member_rank, o.order_id, l.line_number, s.line_amount)
+    )
+),
+
+person_returns as (
+    select distinct person_member_id, return_id, refund_amount
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (r:nh_link_return)-[]->(:link_order_product)-[]->(o:hub_order)<-[]-(so:sat_order_history),
+              (o)<-[]-(:link_order_device)-[]->(:hub_device)<-[]-(:link_member_device)-[]->(:hub_member)
+                <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(pm:hub_member)
+        WHERE so.ledts IS NULL AND so.order_status != 'cancelled'
+        COLUMNS (pm.member_id AS person_member_id, r.return_id, r.refund_amount)
+    )
+),
+
+person_sessions as (
+    select distinct person_member_id, hk_session_h
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (s:hub_session)<-[]-(:link_device_session)-[]->(:hub_device)
+              <-[]-(:link_member_device)-[]->(:hub_member)
+              <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(pm:hub_member)
+        COLUMNS (pm.member_id AS person_member_id, s.hk_session_h)
+    )
+),
+
+buyers as (select distinct person_member_id, member_rank from person_lines),
+
+sales as (
+    select member_rank,
+           count(distinct person_member_id) as persons,
+           count(distinct order_id) as orders,
+           sum(line_amount) as gross_sales
+    from person_lines
+    group by member_rank
+),
+
+refunds as (
+    select b.member_rank, sum(r.refund_amount) as refund_amount
+    from person_returns as r
+    inner join buyers as b using (person_member_id)
+    group by b.member_rank
+),
+
+sessions as (
+    select b.member_rank, count(*) as sessions
+    from person_sessions as s
+    inner join buyers as b using (person_member_id)
+    group by b.member_rank
+)
+
+select
+    s.member_rank,
+    s.persons,
+    s.orders,
+    s.gross_sales,
+    coalesce(r.refund_amount, 0) as refund_amount,
+    round(safe_divide(coalesce(r.refund_amount, 0), s.gross_sales), 4) as refund_rate,
+    coalesce(se.sessions, 0) as sessions,
+    round(coalesce(se.sessions, 0) / s.persons, 4) as sessions_per_person
+from sales as s
+left join refunds as r using (member_rank)
+left join sessions as se using (member_rank)
+",41093a1c4426029a9a86858ae56362667af77232536c5f7c9d3d9652962b503a,True,ok,,66,,,"ParseError: Expecting ). Line 8, Col: 13.",58812875,209715200,6835,caf310c5-fa9e-4d88-acb5-e38132df1b80,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,answers/human/C2/X2.sql,False,
+C2/X3/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:14.141763+00:00,C2,X3,1,n/a,human,"-- X3（C2: Raw Vault の上の Graph、GQL）: 同じ注文で一緒に買われた商品ペアのトップ5と、どちらかを返品した注文の割合
+-- 商品 ← Link（明細）→ 注文 ← Link（明細）→ 商品 を1つの MATCH で書く。返品は Link への非 Hub Link なので、明細から直接たどれる
+with pair_orders as (
+    select
+        product_a,
+        product_b,
+        order_id,
+        logical_or(returned) as returned
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (sa:sat_order_line_history)-[]->(la:link_order_product)-[]->(a:hub_product),
+              (la)-[]->(o:hub_order)<-[]-(so:sat_order_history),
+              (sb:sat_order_line_history)-[]->(lb:link_order_product)-[]->(b:hub_product),
+              (lb)-[]->(o)
+        WHERE sa.ledts IS NULL AND sb.ledts IS NULL AND so.ledts IS NULL
+          AND so.order_status != 'cancelled'
+          AND a.product_id < b.product_id
+        COLUMNS (
+            a.product_id AS product_a,
+            b.product_id AS product_b,
+            o.order_id,
+            EXISTS { MATCH (:nh_link_return)-[]->(x:link_order_product) WHERE x = la }
+              OR EXISTS { MATCH (:nh_link_return)-[]->(y:link_order_product) WHERE y = lb } AS returned
+        )
+    )
+    group by product_a, product_b, order_id
+),
+
+pairs as (
+    select
+        product_a,
+        product_b,
+        count(*) as orders,
+        round(countif(returned) / count(*), 4) as return_order_rate
+    from pair_orders
+    group by product_a, product_b
+)
+
+select
+    row_number() over (order by orders desc, product_a, product_b) as rank_no,
+    product_a,
+    product_b,
+    orders,
+    return_order_rate
+from pairs
+qualify rank_no <= 5
+",1b8a90f127727696cf14df682dac12449b53e4da7bb501f07866fecac0655d02,True,ok,,42,,,"ParseError: Expecting ). Line 11, Col: 13.",2538132,209715200,578,f444cdb6-cc46-4e56-9fa0-5c4b522eaaa4,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,answers/human/C2/X3.sql,False,
+C2/X4/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:16.135359+00:00,C2,X4,1,n/a,human,"-- X4（C2: Raw Vault の上の Graph、GQL）: 売上が最大の商品から、共購買を2段までたどった到達範囲
+-- 1段 = 商品 ← Link（明細）→ 注文 ← Link（明細）→ 商品。2段は同じパターンを2回つなげる
+-- 起点の選び方と、段ごとの「まだ出ていない商品」の判定は SQL で行う
+with lines as (
+    select distinct order_id, line_number, product_id, line_amount
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (s:sat_order_line_history)-[]->(l:link_order_product)-[]->(o:hub_order)<-[]-(so:sat_order_history),
+              (l)-[]->(p:hub_product)
+        WHERE s.ledts IS NULL AND so.ledts IS NULL AND so.order_status != 'cancelled'
+        COLUMNS (o.order_id, l.line_number, p.product_id, s.line_amount)
+    )
+),
+
+sales as (
+    select product_id, sum(line_amount) as sales_amount from lines group by product_id
+),
+
+seed as (
+    select product_id from sales order by sales_amount desc, product_id limit 1
+),
+
+reach as (
+    select distinct h1_product_id, h2_product_id
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (s:hub_product)<-[]-(:link_order_product)-[]->(o1:hub_order)<-[]-(:link_order_product)-[]->(h1:hub_product)
+              <-[]-(:link_order_product)-[]->(o2:hub_order)<-[]-(:link_order_product)-[]->(h2:hub_product),
+              (o1)<-[]-(so1:sat_order_history),
+              (o2)<-[]-(so2:sat_order_history)
+        WHERE so1.ledts IS NULL AND so2.ledts IS NULL
+          AND so1.order_status != 'cancelled' AND so2.order_status != 'cancelled'
+          AND s.product_id = (select product_id from seed)
+          AND h1.product_id != s.product_id
+        COLUMNS (h1.product_id AS h1_product_id, h2.product_id AS h2_product_id)
+    )
+),
+
+hop1 as (select distinct h1_product_id as product_id from reach),
+
+hop2 as (
+    select distinct h2_product_id as product_id
+    from reach
+    where h2_product_id not in (select product_id from seed)
+      and h2_product_id not in (select product_id from hop1)
+),
+
+hops as (
+    select 1 as hop, product_id from hop1
+    union all
+    select 2 as hop, product_id from hop2
+)
+
+select
+    (select product_id from seed) as seed_product_id,
+    h.hop,
+    count(*) as products,
+    sum(s.sales_amount) as sales_amount
+from hops as h
+inner join sales as s using (product_id)
+group by h.hop
+",899f3dd3c25eb8b524e0080cdea0973a44acc6612dc115281b8f3c142faed9f1,True,ok,,51,,,"ParseError: Expecting ). Line 8, Col: 13.",2844996,209715200,2411,2be8a98a-8ef1-4f97-a900-5be8737b6a9e,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,answers/human/C2/X4.sql,False,
+C2/X5/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:18.284710+00:00,C2,X5,1,n/a,human,"-- X5（C2: Raw Vault の上の Graph、GQL）: 2回以上注文した人物の、1回目の注文のあとから2回目の注文までのセッション数（ランク別）
+-- 注文 → 端末 → 会員 → 代表の会員（ランク）と、セッション → 端末 → 会員 → 代表の会員 を別の MATCH で取り、順番と時刻の範囲は SQL で出す
+with person_orders as (
+    select distinct person_member_id, member_rank, order_id, ordered_at
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (so:sat_order_history)-[]->(o:hub_order)<-[]-(:link_order_device)-[]->(:hub_device)
+              <-[]-(:link_member_device)-[]->(:hub_member)
+              <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(pm:hub_member)
+              <-[]-(sm:sat_member_history)
+        WHERE so.ledts IS NULL AND sm.ledts IS NULL AND so.order_status != 'cancelled'
+        COLUMNS (pm.member_id AS person_member_id, sm.member_rank, o.order_id, so.ordered_at)
+    )
+),
+
+person_sessions as (
+    select distinct person_member_id, hk_session_h, session_start_at
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c2_graph`.`c2_graph`
+        MATCH (sa:session_attributes)-[]->(s:hub_session)<-[]-(:link_device_session)-[]->(:hub_device)
+              <-[]-(:link_member_device)-[]->(:hub_member)
+              <-[:sal_member_to_hub_member]-(:sal_member)-[:sal_member_to_master_hub_member]->(pm:hub_member)
+        COLUMNS (pm.member_id AS person_member_id, s.hk_session_h, sa.session_start_at)
+    )
+),
+
+numbered as (
+    select *, row_number() over (partition by person_member_id order by ordered_at, order_id) as seq
+    from person_orders
+),
+
+windows as (
+    select
+        person_member_id,
+        any_value(member_rank) as member_rank,
+        max(if(seq = 1, ordered_at, null)) as first_at,
+        max(if(seq = 2, ordered_at, null)) as second_at
+    from numbered
+    group by person_member_id
+    having second_at is not null
+),
+
+per_person as (
+    select
+        w.person_member_id,
+        w.member_rank,
+        count(s.hk_session_h) as sessions_between
+    from windows as w
+    left join person_sessions as s
+        on s.person_member_id = w.person_member_id
+        and s.session_start_at > w.first_at
+        and s.session_start_at <= w.second_at
+    group by w.person_member_id, w.member_rank
+)
+
+select
+    member_rank,
+    count(*) as persons,
+    sum(sessions_between) as sessions,
+    round(avg(sessions_between), 4) as avg_sessions_between
+from per_person
+group by member_rank
+",cef490c0449d37938c778f77ea7571e2c4e0c4fcdbab8e614afbc52a555f00b2,True,ok,,55,,,"ParseError: Expecting ). Line 7, Col: 13.",249607153,250609664,40354,dc2e0a3d-1401-41bf-9a82-ab3ea7fff3ec,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,answers/human/C2/X5.sql,False,
+C4/X1/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:23.612502+00:00,C4,X1,1,n/a,human,"-- X1（C4: スターの Graph、GQL）: 注文した端末とは別の、同じ人物の端末で同じカテゴリを閲覧していた明細
+-- 明細 → 注文 → 人物 と、閲覧 → セッション（人物）・閲覧 → 商品 を1つの MATCH でたどり、人物とカテゴリで突き合わせる
+-- セッションと人物の間にエッジはない（fct_sessions.person_key はプロパティ）ので、WHERE で person_key をそろえる
+with cross_lines as (
+    select distinct person_key, order_line_id, line_amount, category
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c4_mart`.`c4_graph`
+        MATCH (p:dim_product)<-[]-(l:fct_order_lines)-[]->(o:fct_orders)-[]->(m:dim_member),
+              (vp:dim_product)<-[]-(:fct_item_views)-[]->(s:fct_sessions)
+        WHERE NOT o.is_cancelled
+          AND s.person_key = m.person_key
+          AND s.user_pseudo_id != o.user_pseudo_id
+          AND vp.category = p.category
+        COLUMNS (m.person_key, l.order_line_id, l.line_amount, p.category)
+    )
+)
+
+select
+    category,
+    count(distinct person_key) as persons,
+    count(*) as lines,
+    sum(line_amount) as sales_amount
+from cross_lines
+group by category
+",7bbeae5dd7fcc72a32353fe91e75c724b09124463a5c9033832f0904f0fb0699,True,ok,,20,,,"ParseError: Expecting ). Line 8, Col: 13.",248624565,249561088,2140,c9ae5fd6-6813-4c42-b87c-74e97878fc0f,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,answers/human/C4/X1.sql,False,
+C4/X2/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:25.486424+00:00,C4,X2,1,n/a,human,"-- X2（C4: Graph の Measures）: 会員ランク別の人物数・注文数・売上・返金額・返金率・セッション数・1人あたりセッション数
+-- 注文・明細・返品は GRAPH_EXPAND の Measures で、それぞれのキーの粒度で数える（fan-out しない）
+-- セッションは人物へのエッジがない（person_key はプロパティ）ので Measures では人物ランクに届かない。テーブルを SQL で JOIN する
+with orders as (
+    select
+        dim_member_member_rank as member_rank,
+        AGG(dim_member_person_count) as persons,
+        AGG(fct_orders_order_count) as orders
+    from GRAPH_EXPAND('${PROJECT_ID}.c4_mart.c4_graph', start_node => 'fct_orders')
+    where dim_member_member_rank is not null and not fct_orders_is_cancelled
+    group by member_rank
+),
+
+sales as (
+    select dim_member_member_rank as member_rank, AGG(fct_order_lines_line_amount_not_cancelled) as gross_sales
+    from GRAPH_EXPAND('${PROJECT_ID}.c4_mart.c4_graph', start_node => 'fct_order_lines')
+    where dim_member_member_rank is not null
+    group by member_rank
+),
+
+refunds as (
+    select dim_member_member_rank as member_rank, AGG(fct_returns_refund_amount_total) as refund_amount
+    from GRAPH_EXPAND('${PROJECT_ID}.c4_mart.c4_graph', start_node => 'fct_returns')
+    where dim_member_member_rank is not null and not fct_orders_is_cancelled
+    group by member_rank
+),
+
+sessions as (
+    select m.member_rank, count(*) as sessions
+    from (
+        select distinct person_key
+        from `${PROJECT_ID}`.`c4_mart`.`fct_orders`
+        where not is_cancelled and person_key is not null
+    ) as b
+    inner join `${PROJECT_ID}`.`c4_mart`.`dim_member` as m using (person_key)
+    inner join `${PROJECT_ID}`.`c4_mart`.`fct_sessions` as s using (person_key)
+    group by m.member_rank
+)
+
+select
+    o.member_rank,
+    o.persons,
+    o.orders,
+    s.gross_sales,
+    coalesce(r.refund_amount, 0) as refund_amount,
+    round(safe_divide(coalesce(r.refund_amount, 0), s.gross_sales), 4) as refund_rate,
+    coalesce(se.sessions, 0) as sessions,
+    round(coalesce(se.sessions, 0) / o.persons, 4) as sessions_per_person
+from orders as o
+inner join sales as s using (member_rank)
+left join refunds as r using (member_rank)
+left join sessions as se using (member_rank)
+",cf2be8ae76a5890e9129fba97a64a639f2d4c3228cd614beb6bbf9c49477df8d,True,ok,,45,5,4,,3075493,104857600,137,b518447b-20e0-4bbd-980f-7661785d36d3,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,answers/human/C4/X2.sql,False,
+C4/X3/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:26.928414+00:00,C4,X3,1,n/a,human,"-- X3（C4: スターの Graph、GQL）: 同じ注文で一緒に買われた商品ペアのトップ5と、どちらかを返品した注文の割合
+-- 商品 ← 明細 → 注文 ← 明細 → 商品 を1つの MATCH で書く。返品は明細へのエッジがない（order_line_id はプロパティ）ので、
+-- 返品のあった注文 × 商品を別の MATCH で取り、SQL で付ける
+with pair_orders as (
+    select distinct product_a, product_b, order_id
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c4_mart`.`c4_graph`
+        MATCH (a:dim_product)<-[]-(la:fct_order_lines)-[]->(o:fct_orders)<-[]-(lb:fct_order_lines)-[]->(b:dim_product)
+        WHERE NOT o.is_cancelled AND a.product_id < b.product_id
+        COLUMNS (a.product_id AS product_a, b.product_id AS product_b, o.order_id)
+    )
+),
+
+returned as (
+    select distinct order_id, product_id
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c4_mart`.`c4_graph`
+        MATCH (o:fct_orders)<-[]-(r:fct_returns)-[]->(p:dim_product)
+        COLUMNS (o.order_id, p.product_id)
+    )
+),
+
+pairs as (
+    select
+        po.product_a,
+        po.product_b,
+        count(*) as orders,
+        round(countif(ra.order_id is not null or rb.order_id is not null) / count(*), 4) as return_order_rate
+    from pair_orders as po
+    left join returned as ra on ra.order_id = po.order_id and ra.product_id = po.product_a
+    left join returned as rb on rb.order_id = po.order_id and rb.product_id = po.product_b
+    group by po.product_a, po.product_b
+)
+
+select
+    row_number() over (order by orders desc, product_a, product_b) as rank_no,
+    product_a,
+    product_b,
+    orders,
+    return_order_rate
+from pairs
+qualify rank_no <= 5
+",c70870f7ed6b0c55449e01507a8e79583a1b17374611a7c28ba6a4d64d0c3ff1,True,ok,,36,,,"ParseError: Expecting ). Line 8, Col: 13.",447505,104857600,89,01b58335-a2d0-405c-90c6-60afb653a79d,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,answers/human/C4/X3.sql,False,
+C4/X4/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:28.226682+00:00,C4,X4,1,n/a,human,"-- X4（C4: スターの Graph、GQL）: 売上が最大の商品から、共購買を2段までたどった到達範囲
+-- 「商品 ← 明細 → 注文 ← 明細 → 商品」を1段とし、2段は同じパターンを2回つなげた MATCH で書く
+-- 起点の選び方と、段ごとの「まだ出ていない商品」の判定は SQL で行う（GQL の量化パスでは段ごとの除外を書けない）
+with sales as (
+    select product_id, sum(line_amount) as sales_amount
+    from `${PROJECT_ID}`.`c4_mart`.`fct_order_lines`
+    where not is_cancelled
+    group by product_id
+),
+
+seed as (
+    select product_id from sales order by sales_amount desc, product_id limit 1
+),
+
+reach as (
+    select distinct h1_product_id, h2_product_id
+    from GRAPH_TABLE(
+        `${PROJECT_ID}`.`c4_mart`.`c4_graph`
+        MATCH (s:dim_product)<-[]-(:fct_order_lines)-[]->(o1:fct_orders)<-[]-(:fct_order_lines)-[]->(h1:dim_product)
+              <-[]-(:fct_order_lines)-[]->(o2:fct_orders)<-[]-(:fct_order_lines)-[]->(h2:dim_product)
+        WHERE NOT o1.is_cancelled AND NOT o2.is_cancelled
+          AND s.product_id = (select product_id from seed)
+          AND h1.product_id != s.product_id
+        COLUMNS (h1.product_id AS h1_product_id, h2.product_id AS h2_product_id)
+    )
+),
+
+hop1 as (select distinct h1_product_id as product_id from reach),
+
+hop2 as (
+    select distinct h2_product_id as product_id
+    from reach
+    where h2_product_id not in (select product_id from seed)
+      and h2_product_id not in (select product_id from hop1)
+),
+
+hops as (
+    select 1 as hop, product_id from hop1
+    union all
+    select 2 as hop, product_id from hop2
+)
+
+select
+    (select product_id from seed) as seed_product_id,
+    h.hop,
+    count(*) as products,
+    sum(s.sales_amount) as sales_amount
+from hops as h
+inner join sales as s using (product_id)
+group by h.hop
+",9e52a2dc0892c0065e9cd9ce190d7c55c193dafada7c9541505d8944df714eaa,True,ok,,41,,,"ParseError: Expecting ). Line 19, Col: 13.",672038,104857600,341,c297e3ec-f60c-406c-8023-e1070a554df4,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,answers/human/C4/X4.sql,False,
+C4/X5/human/n/a/1,a35e1bae31aa,2026-12-15 10:56:29.690862+00:00,C4,X5,1,n/a,human,"-- X5（C4: スターのテーブル。注文とセッションの時刻は Graph のプロパティにないので、Graph ではなくテーブルを SQL で JOIN する）: 2回以上注文した人物の、1回目の注文のあとから2回目の注文までのセッション数（ランク別）
+-- 注文の順番は person_key で付ける（端末で付けると、別の端末の注文を見落とす）
+with numbered as (
+    select
+        o.person_key,
+        o.ordered_at,
+        row_number() over (partition by o.person_key order by o.ordered_at, o.order_id) as seq
+    from `${PROJECT_ID}`.`c4_mart`.`fct_orders` as o
+    where not o.is_cancelled and o.person_key is not null
+),
+
+windows as (
+    select
+        person_key,
+        max(if(seq = 1, ordered_at, null)) as first_at,
+        max(if(seq = 2, ordered_at, null)) as second_at
+    from numbered
+    group by person_key
+    having second_at is not null
+),
+
+per_person as (
+    select
+        w.person_key,
+        count(s.session_key) as sessions_between
+    from windows as w
+    left join `${PROJECT_ID}`.`c4_mart`.`fct_sessions` as s
+        on s.person_key = w.person_key
+        and s.session_start_at > w.first_at
+        and s.session_start_at <= w.second_at
+    group by w.person_key
+)
+
+select
+    m.member_rank,
+    count(*) as persons,
+    sum(p.sessions_between) as sessions,
+    round(avg(p.sessions_between), 4) as avg_sessions_between
+from per_person as p
+inner join `${PROJECT_ID}`.`c4_mart`.`dim_member` as m using (person_key)
+group by m.member_rank
+",8c470e4fc60f006fa5064dea8fb9d1818122cb9dfa41bacd2d87badd34845a2d,True,ok,,36,2,3,,16855428,31457280,3539,b1f7abe5-3663-4519-9612-218ffd17b407,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,answers/human/C4/X5.sql,False,
+C0/X1/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 10:57:12.595233+00:00,C0,X1,1,kc_import,gemini,"WITH device_category_views AS
+  (SELECT DISTINCT s.person_key,
+                   vp.category,
+                   v.user_pseudo_id
+   FROM `dbt-gcp-enhance.c1_star.fct_item_views` AS v
+   INNER JOIN `dbt-gcp-enhance.c1_star.fct_sessions` AS s ON v.session_key = s.session_key
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_product` AS vp ON v.product_id = vp.product_id
+   WHERE v.view_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND s.person_key IS NOT NULL )
+SELECT p.category AS category,
+       COUNT(DISTINCT ol.person_key) AS persons,
+       COUNT(DISTINCT ol.order_line_id) AS lines,
+       SUM(ol.line_amount) AS sales_amount
+FROM `dbt-gcp-enhance.c1_star.fct_order_lines` AS ol
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON ol.product_id = p.product_id
+WHERE ol.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND ol.is_cancelled = FALSE
+  AND ol.person_key IS NOT NULL
+  AND EXISTS
+    (SELECT 1
+     FROM device_category_views AS dcv
+     WHERE dcv.person_key = ol.person_key
+       AND dcv.category = p.category
+       AND dcv.user_pseudo_id != ol.user_pseudo_id )
+GROUP BY p.category
+ORDER BY sales_amount DESC",98d8ac414f37cbb223513b2d7a3576c052a5fa828dc2ae81892d386f7f2a404f,True,ok,,26,3,1,,220798121,221249536,969,f868e95f-b4aa-4c2d-93d4-fc9fdc8cefeb,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C0/X1/kc_import_1.json,False,
+C0/X1/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 10:57:37.036376+00:00,C0,X1,2,kc_import,gemini,"WITH device_person AS
+  (SELECT DISTINCT user_pseudo_id,
+                   person_key
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions`
+   WHERE person_key IS NOT NULL ),
+     category_views AS
+  (SELECT DISTINCT dp.person_key,
+                   iv.user_pseudo_id AS view_device_id,
+                   p.category
+   FROM `dbt-gcp-enhance.c1_star.fct_item_views` AS iv
+   INNER JOIN device_person AS dp ON iv.user_pseudo_id = dp.user_pseudo_id
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON iv.product_id = p.product_id
+   WHERE iv.view_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' )
+SELECT p.category,
+       COUNT(DISTINCT ol.person_key) AS persons,
+       COUNT(DISTINCT ol.order_line_id) AS lines,
+       SUM(ol.line_amount) AS sales_amount
+FROM `dbt-gcp-enhance.c1_star.fct_order_lines` AS ol
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON ol.product_id = p.product_id
+WHERE ol.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND ol.is_cancelled = FALSE
+  AND ol.person_key IS NOT NULL
+  AND EXISTS
+    (SELECT 1
+     FROM category_views AS cv
+     WHERE cv.person_key = ol.person_key
+       AND cv.category = p.category
+       AND cv.view_device_id != ol.user_pseudo_id )
+GROUP BY p.category
+ORDER BY sales_amount DESC",c08c710c4ecbf32225e82846b1399b3eff3492f96571d42df783c5e13949b41d,True,ok,,30,3,2,,130135854,131072000,1602,a5c56da9-92cd-461b-8ee2-a70b0a62cd92,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C0/X1/kc_import_2.json,False,
+C0/X1/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 10:57:57.822747+00:00,C0,X1,3,kc_import,gemini,"WITH device_person AS
+  (SELECT DISTINCT s.user_pseudo_id,
+                   s.person_key
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+   WHERE s.person_key IS NOT NULL ),
+     viewed_person_category AS
+  (SELECT DISTINCT dp.person_key,
+                   p.category,
+                   iv.user_pseudo_id
+   FROM `dbt-gcp-enhance.c1_star.fct_item_views` AS iv
+   INNER JOIN device_person AS dp ON iv.user_pseudo_id = dp.user_pseudo_id
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON iv.product_id = p.product_id
+   WHERE iv.view_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' )
+SELECT p.category AS category,
+       COUNT(DISTINCT ol.person_key) AS persons,
+       COUNT(DISTINCT ol.order_line_id) AS lines,
+       SUM(ol.line_amount) AS sales_amount
+FROM `dbt-gcp-enhance.c1_star.fct_order_lines` AS ol
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON ol.product_id = p.product_id
+WHERE ol.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND ol.is_cancelled = FALSE
+  AND ol.person_key IS NOT NULL
+  AND EXISTS
+    (SELECT 1
+     FROM viewed_person_category AS vpc
+     WHERE vpc.person_key = ol.person_key
+       AND vpc.category = p.category
+       AND vpc.user_pseudo_id != ol.user_pseudo_id )
+GROUP BY p.category
+ORDER BY sales_amount DESC",13abfe655cf3bb08f2889e0c49a9005fea363b7d3957bbc06a1cfbf5a90cca13,True,ok,,30,3,2,,130135854,131072000,1513,b1cb8caa-b985-459c-890e-59d4afc48fc5,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C0/X1/kc_import_3.json,False,
+C0/X2/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 10:58:20.781650+00:00,C0,X2,1,kc_import,gemini,"WITH target_members AS
+  (SELECT DISTINCT o.person_key,
+                   m.member_rank
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+   WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND o.is_cancelled = FALSE ),
+     order_metrics AS
+  (SELECT o.person_key,
+          COUNT(DISTINCT o.order_id) AS orders,
+          SUM(o.merchandise_amount) AS gross_sales,
+          COALESCE(SUM(r.refund_amount), 0) AS refund_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   LEFT JOIN
+     (SELECT order_id,
+             SUM(refund_amount) AS refund_amount
+      FROM `dbt-gcp-enhance.c1_star.fct_returns`
+      GROUP BY order_id) AS r ON o.order_id = r.order_id
+   WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND o.is_cancelled = FALSE
+     AND o.person_key IS NOT NULL
+   GROUP BY o.person_key),
+     session_metrics AS
+  (SELECT s.person_key,
+          COUNT(DISTINCT s.session_key) AS sessions
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+   WHERE s.session_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND s.person_key IS NOT NULL
+   GROUP BY s.person_key)
+SELECT tm.member_rank,
+       COUNT(DISTINCT tm.person_key) AS persons,
+       SUM(om.orders) AS orders,
+       SUM(om.gross_sales) AS gross_sales,
+       SUM(om.refund_amount) AS refund_amount,
+       ROUND(SAFE_DIVIDE(SUM(om.refund_amount), SUM(om.gross_sales)), 4) AS refund_rate,
+       SUM(COALESCE(sm.sessions, 0)) AS sessions,
+       ROUND(SAFE_DIVIDE(SUM(COALESCE(sm.sessions, 0)), COUNT(DISTINCT tm.person_key)), 4) AS sessions_per_person
+FROM target_members AS tm
+LEFT JOIN order_metrics AS om ON tm.person_key = om.person_key
+LEFT JOIN session_metrics AS sm ON tm.person_key = sm.person_key
+GROUP BY tm.member_rank
+ORDER BY CASE tm.member_rank
+             WHEN 'bronze' THEN 1
+             WHEN 'silver' THEN 2
+             WHEN 'gold' THEN 3
+             WHEN 'platinum' THEN 4
+             ELSE 5
+         END;",b53eb87615e0cf119308ef893cf69fcbca277018797e5610598c5f56522fafaf,True,ok,,48,4,3,,16939851,41943040,572,ed08d825-157e-42de-ae4c-66701c9c304a,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C0/X2/kc_import_1.json,False,
+C0/X2/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 10:58:42.044151+00:00,C0,X2,2,kc_import,gemini,"WITH target_members AS
+  (-- 2020年11月〜2021年1月に有効な注文（is_cancelled = false）をした会員（person_key IS NOT NULL）
+ SELECT DISTINCT o.person_key,
+                 m.member_rank
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+   WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND o.is_cancelled = FALSE ),
+     order_aggregates AS
+  (SELECT o.person_key,
+          COUNT(DISTINCT o.order_id) AS orders,
+          SUM(o.merchandise_amount) AS gross_sales
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND o.is_cancelled = FALSE
+     AND o.person_key IS NOT NULL
+   GROUP BY o.person_key),
+     return_aggregates AS
+  (-- 該当期間の注文に紐づく返品額（用語集：返品は元の注文に付ける）
+ SELECT o.person_key,
+        SUM(r.refund_amount) AS refund_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_returns` AS r
+   INNER JOIN `dbt-gcp-enhance.c1_star.fct_orders` AS o ON r.order_id = o.order_id
+   WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND o.is_cancelled = FALSE
+     AND o.person_key IS NOT NULL
+   GROUP BY o.person_key),
+     session_aggregates AS
+  (-- 対象期間のセッション数（その人たちのセッション数）
+ SELECT s.person_key,
+        COUNT(DISTINCT s.session_key) AS sessions
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` AS s
+   WHERE s.session_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND s.person_key IS NOT NULL
+   GROUP BY s.person_key),
+     person_level AS
+  (SELECT tm.person_key,
+          tm.member_rank,
+          COALESCE(oa.orders, 0) AS orders,
+          COALESCE(oa.gross_sales, 0) AS gross_sales,
+          COALESCE(ra.refund_amount, 0) AS refund_amount,
+          COALESCE(sa.sessions, 0) AS sessions
+   FROM target_members AS tm
+   LEFT JOIN order_aggregates AS oa ON tm.person_key = oa.person_key
+   LEFT JOIN return_aggregates AS ra ON tm.person_key = ra.person_key
+   LEFT JOIN session_aggregates AS sa ON tm.person_key = sa.person_key)
+SELECT member_rank,
+       COUNT(DISTINCT person_key) AS persons,
+       SUM(orders) AS orders,
+       SUM(gross_sales) AS gross_sales,
+       SUM(refund_amount) AS refund_amount,
+       ROUND(SAFE_DIVIDE(SUM(refund_amount), SUM(gross_sales)), 4) AS refund_rate,
+       SUM(sessions) AS sessions,
+       ROUND(SAFE_DIVIDE(SUM(sessions), COUNT(DISTINCT person_key)), 4) AS sessions_per_person
+FROM person_level
+GROUP BY member_rank
+ORDER BY CASE member_rank
+             WHEN 'platinum' THEN 1
+             WHEN 'gold' THEN 2
+             WHEN 'silver' THEN 3
+             WHEN 'bronze' THEN 4
+             ELSE 5
+         END;",302cf948ba784046a400a085e7e211928d849af70c0e9b4d4913fff700812fab,True,ok,,63,5,5,,16939851,41943040,277,d266df3b-24c1-41bb-b97b-38b0c6a65d36,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C0/X2/kc_import_2.json,False,
+C0/X2/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 10:59:02.941200+00:00,C0,X2,3,kc_import,gemini,"WITH valid_orders AS
+  (SELECT o.order_id,
+          o.person_key,
+          m.member_rank,
+          o.merchandise_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+   WHERE o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND NOT o.is_cancelled ),
+     order_returns AS
+  (SELECT r.order_id,
+          SUM(r.refund_amount) AS refund_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_returns` AS r
+   GROUP BY r.order_id),
+     order_metrics AS
+  (SELECT vo.member_rank,
+          COUNT(DISTINCT vo.person_key) AS persons,
+          COUNT(DISTINCT vo.order_id) AS orders,
+          SUM(vo.merchandise_amount) AS gross_sales,
+          SUM(COALESCE(orr.refund_amount, 0)) AS refund_amount
+   FROM valid_orders AS vo
+   LEFT JOIN order_returns AS orr ON vo.order_id = orr.order_id
+   GROUP BY vo.member_rank),
+     ordered_persons AS
+  (SELECT DISTINCT person_key,
+                   member_rank
+   FROM valid_orders),
+     session_metrics AS
+  (SELECT op.member_rank,
+          COUNT(DISTINCT s.session_key) AS sessions
+   FROM ordered_persons AS op
+   LEFT JOIN `dbt-gcp-enhance.c1_star.fct_sessions` AS s ON op.person_key = s.person_key
+   GROUP BY op.member_rank)
+SELECT om.member_rank,
+       om.persons,
+       om.orders,
+       om.gross_sales,
+       om.refund_amount,
+       ROUND(SAFE_DIVIDE(om.refund_amount, om.gross_sales), 4) AS refund_rate,
+       COALESCE(sm.sessions, 0) AS sessions,
+       ROUND(SAFE_DIVIDE(COALESCE(sm.sessions, 0), om.persons), 4) AS sessions_per_person
+FROM order_metrics AS om
+LEFT JOIN session_metrics AS sm ON om.member_rank = sm.member_rank
+ORDER BY om.gross_sales DESC",ecf269535925ff079406d8349fd662e8a57bb169830676cdf6d4541dedcab769,True,ok,,44,4,5,,14058819,41943040,288,0583fcf9-7954-4ed0-85b6-00ed3ca4d4ed,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C0/X2/kc_import_3.json,False,
+C0/X3/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 10:59:23.653238+00:00,C0,X3,1,kc_import,gemini,"WITH valid_order_products AS
+  (SELECT DISTINCT ol.order_id,
+                   ol.product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines` AS ol
+   WHERE ol.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND ol.is_cancelled = FALSE ),
+     returned_order_products AS
+  (SELECT DISTINCT r.order_id,
+                   r.product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_returns` AS r),
+     order_pairs AS
+  (SELECT p1.order_id,
+          p1.product_id AS product_a,
+          p2.product_id AS product_b,
+          CASE
+              WHEN r1.product_id IS NOT NULL
+                   OR r2.product_id IS NOT NULL THEN 1
+              ELSE 0
+          END AS has_return
+   FROM valid_order_products AS p1
+   INNER JOIN valid_order_products AS p2 ON p1.order_id = p2.order_id
+   AND p1.product_id < p2.product_id
+   LEFT JOIN returned_order_products AS r1 ON p1.order_id = r1.order_id
+   AND p1.product_id = r1.product_id
+   LEFT JOIN returned_order_products AS r2 ON p2.order_id = r2.order_id
+   AND p2.product_id = r2.product_id),
+     pair_summary AS
+  (SELECT product_a,
+          product_b,
+          COUNT(DISTINCT order_id) AS orders,
+          ROUND(SAFE_DIVIDE(SUM(has_return), COUNT(DISTINCT order_id)), 4) AS return_order_rate
+   FROM order_pairs
+   GROUP BY product_a,
+            product_b)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+                         product_a,
+                         product_b,
+                         orders,
+                         return_order_rate
+FROM pair_summary
+ORDER BY orders DESC,
+         product_a ASC,
+         product_b ASC
+LIMIT 5;",51e0411f4296bc7c12620426417c904c8700a3903f88fe5a86c3e0dfbdab827c,True,ok,,45,3,4,,369322,20971520,1362,7b1301ae-85a6-4276-aeb1-e2c52e7f24ff,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C0/X3/kc_import_1.json,False,
+C0/X3/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 10:59:39.481889+00:00,C0,X3,2,kc_import,gemini,"WITH valid_order_lines AS
+  (SELECT DISTINCT ol.order_id,
+                   ol.product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines` AS ol
+   WHERE ol.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND ol.is_cancelled = FALSE ),
+     product_pairs AS
+  (SELECT l1.order_id,
+          l1.product_id AS product_a,
+          l2.product_id AS product_b
+   FROM valid_order_lines AS l1
+   INNER JOIN valid_order_lines AS l2 ON l1.order_id = l2.order_id
+   AND l1.product_id < l2.product_id),
+     pair_returns AS
+  (SELECT p.product_a,
+          p.product_b,
+          COUNT(DISTINCT p.order_id) AS orders,
+          COUNT(DISTINCT CASE
+                             WHEN r.return_id IS NOT NULL THEN p.order_id
+                             ELSE NULL
+                         END) AS returned_orders
+   FROM product_pairs AS p
+   LEFT JOIN `dbt-gcp-enhance.c1_star.fct_returns` AS r ON p.order_id = r.order_id
+   AND (r.product_id = p.product_a
+        OR r.product_id = p.product_b)
+   GROUP BY p.product_a,
+            p.product_b)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+                         product_a,
+                         product_b,
+                         orders,
+                         ROUND(SAFE_DIVIDE(returned_orders, orders), 4) AS return_order_rate
+FROM pair_returns
+ORDER BY rank_no ASC
+LIMIT 5;",23595b0e76d5e14e56c069323b4217b298e86ed9ab4f0ef4f11751020ae090d5,True,ok,,36,2,3,,374470,20971520,813,7dcabb38-60f8-431a-b111-9b457f02c590,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C0/X3/kc_import_2.json,False,
+C0/X3/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 10:59:58.314474+00:00,C0,X3,3,kc_import,gemini,"WITH valid_orders AS
+  (SELECT order_id
+   FROM `dbt-gcp-enhance.c1_star.fct_orders`
+   WHERE order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND is_cancelled = FALSE ),
+     order_products AS
+  (SELECT DISTINCT fol.order_id,
+                   fol.product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines` AS fol
+   INNER JOIN valid_orders AS vo ON fol.order_id = vo.order_id
+   WHERE fol.is_cancelled = FALSE ),
+     order_returns AS
+  (SELECT DISTINCT fr.order_id,
+                   fr.product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_returns` AS fr
+   INNER JOIN valid_orders AS vo ON fr.order_id = vo.order_id),
+     product_pairs AS
+  (SELECT op1.order_id,
+          op1.product_id AS product_a,
+          op2.product_id AS product_b,
+          CASE
+              WHEN ret1.order_id IS NOT NULL
+                   OR ret2.order_id IS NOT NULL THEN 1
+              ELSE 0
+          END AS has_return
+   FROM order_products AS op1
+   INNER JOIN order_products AS op2 ON op1.order_id = op2.order_id
+   AND op1.product_id < op2.product_id
+   LEFT JOIN order_returns AS ret1 ON op1.order_id = ret1.order_id
+   AND op1.product_id = ret1.product_id
+   LEFT JOIN order_returns AS ret2 ON op2.order_id = ret2.order_id
+   AND op2.product_id = ret2.product_id),
+     aggregated_pairs AS
+  (SELECT product_a,
+          product_b,
+          COUNT(DISTINCT order_id) AS orders,
+          ROUND(SAFE_DIVIDE(SUM(has_return), COUNT(DISTINCT order_id)), 4) AS return_order_rate
+   FROM product_pairs
+   GROUP BY product_a,
+            product_b)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+                         product_a,
+                         product_b,
+                         orders,
+                         return_order_rate
+FROM aggregated_pairs
+ORDER BY rank_no
+LIMIT 5;",5223a04672330b6a57881463f6e6499a7d6d63066b2a222167e2685a82bc5849,True,ok,,49,5,5,,337914,31457280,1655,de27963b-2933-4543-9771-b20c41feb163,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C0/X3/kc_import_3.json,False,
+C0/X4/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:00:18.421377+00:00,C0,X4,1,kc_import,gemini,"WITH valid_lines AS
+  (SELECT order_id,
+          product_id,
+          line_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines`
+   WHERE order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND is_cancelled = FALSE ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS sales_amount
+   FROM valid_lines
+   GROUP BY product_id),
+     seed AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY sales_amount DESC, product_id ASC
+   LIMIT 1),
+     order_products AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM valid_lines),
+     hop1 AS
+  (SELECT DISTINCT op2.product_id
+   FROM order_products AS op1
+   INNER JOIN seed ON op1.product_id = seed.seed_product_id
+   INNER JOIN order_products AS op2 ON op1.order_id = op2.order_id
+   WHERE op2.product_id != seed.seed_product_id ),
+     hop2 AS
+  (SELECT DISTINCT op2.product_id
+   FROM order_products AS op1
+   INNER JOIN hop1 ON op1.product_id = hop1.product_id
+   INNER JOIN order_products AS op2 ON op1.order_id = op2.order_id
+   CROSS JOIN seed
+   WHERE op2.product_id != seed.seed_product_id
+     AND op2.product_id NOT IN
+       (SELECT product_id
+        FROM hop1) ),
+     hops AS
+  (SELECT 1 AS hop,
+          product_id
+   FROM hop1
+   UNION ALL SELECT 2 AS hop,
+                    product_id
+   FROM hop2)
+SELECT seed.seed_product_id,
+       hops.hop,
+       COUNT(DISTINCT hops.product_id) AS products,
+       SUM(ps.sales_amount) AS sales_amount
+FROM hops
+CROSS JOIN seed
+INNER JOIN product_sales AS ps ON hops.product_id = ps.product_id
+GROUP BY seed.seed_product_id,
+         hops.hop
+ORDER BY hops.hop ASC",51ae8b05b66c9b67137632ec4f395fa44666afc21c90efb1710bcdcc82ff9766,True,ok,,54,7,7,,585095,10485760,282,39cff6e2-6730-4bf2-90bd-40c53a730ebb,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C0/X4/kc_import_1.json,False,
+C0/X4/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:00:37.572162+00:00,C0,X4,2,kc_import,gemini,"WITH valid_orders AS
+  (SELECT order_id,
+          order_date
+   FROM `dbt-gcp-enhance.c1_star.fct_orders`
+   WHERE is_cancelled = FALSE
+     AND order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     period_order_lines AS
+  (SELECT ol.order_id,
+          ol.product_id,
+          ol.line_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines` AS ol
+   INNER JOIN valid_orders AS vo ON ol.order_id = vo.order_id
+   WHERE ol.is_cancelled = FALSE ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS total_sales
+   FROM period_order_lines
+   GROUP BY product_id),
+     seed AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY total_sales DESC, product_id ASC
+   LIMIT 1),
+     order_products AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM period_order_lines),
+     hop1_products AS
+  (SELECT DISTINCT op2.product_id
+   FROM seed AS s
+   INNER JOIN order_products AS op1 ON s.seed_product_id = op1.product_id
+   INNER JOIN order_products AS op2 ON op1.order_id = op2.order_id
+   WHERE op2.product_id != s.seed_product_id ),
+     hop2_products AS
+  (SELECT DISTINCT op4.product_id
+   FROM hop1_products AS h1
+   INNER JOIN order_products AS op3 ON h1.product_id = op3.product_id
+   INNER JOIN order_products AS op4 ON op3.order_id = op4.order_id
+   CROSS JOIN seed AS s
+   WHERE op4.product_id != s.seed_product_id
+     AND op4.product_id NOT IN
+       (SELECT product_id
+        FROM hop1_products) ),
+     hop_classified AS
+  (SELECT s.seed_product_id,
+          1 AS hop,
+          h1.product_id
+   FROM hop1_products AS h1
+   CROSS JOIN seed AS s
+   UNION ALL SELECT s.seed_product_id,
+                    2 AS hop,
+                    h2.product_id
+   FROM hop2_products AS h2
+   CROSS JOIN seed AS s)
+SELECT hc.seed_product_id,
+       hc.hop,
+       COUNT(DISTINCT hc.product_id) AS products,
+       COALESCE(SUM(ps.total_sales), 0) AS sales_amount
+FROM hop_classified AS hc
+LEFT JOIN product_sales AS ps ON hc.product_id = ps.product_id
+GROUP BY hc.seed_product_id,
+         hc.hop
+ORDER BY hc.hop ASC;",7f2c4863cc091212c3298ea72b8c69fcb41db042434b019215d51c64c652d958,True,ok,,63,9,8,,553687,20971520,283,7beba7cb-631f-4315-b462-c73ff35c8a36,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C0/X4/kc_import_2.json,False,
+C0/X4/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:00:56.089510+00:00,C0,X4,3,kc_import,gemini,"WITH valid_lines AS
+  (SELECT order_id,
+          product_id,
+          line_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines`
+   WHERE order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND is_cancelled = FALSE ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS sales_amount
+   FROM valid_lines
+   GROUP BY product_id),
+     seed AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY sales_amount DESC, product_id ASC
+   LIMIT 1),
+     hop1_products AS
+  (SELECT DISTINCT s.seed_product_id,
+                   l2.product_id
+   FROM seed AS s
+   INNER JOIN valid_lines AS l1 ON s.seed_product_id = l1.product_id
+   INNER JOIN valid_lines AS l2 ON l1.order_id = l2.order_id
+   WHERE l2.product_id != s.seed_product_id ),
+     hop2_products AS
+  (SELECT DISTINCT h1.seed_product_id,
+                   l2.product_id
+   FROM hop1_products AS h1
+   INNER JOIN valid_lines AS l1 ON h1.product_id = l1.product_id
+   INNER JOIN valid_lines AS l2 ON l1.order_id = l2.order_id
+   LEFT JOIN hop1_products AS excl1 ON l2.product_id = excl1.product_id
+   WHERE l2.product_id != h1.seed_product_id
+     AND excl1.product_id IS NULL ),
+     all_hops AS
+  (SELECT seed_product_id,
+          1 AS hop,
+          product_id
+   FROM hop1_products
+   UNION ALL SELECT seed_product_id,
+                    2 AS hop,
+                    product_id
+   FROM hop2_products)
+SELECT ah.seed_product_id,
+       ah.hop,
+       COUNT(DISTINCT ah.product_id) AS products,
+       SUM(ps.sales_amount) AS sales_amount
+FROM all_hops AS ah
+INNER JOIN product_sales AS ps ON ah.product_id = ps.product_id
+GROUP BY ah.seed_product_id,
+         ah.hop
+ORDER BY ah.hop ASC",e832d356c551d8c5295120aa4df481f2d058b12608bd56f8c2ec87b69bdb9da9,True,ok,,51,6,6,,585095,10485760,126,2ad9a77d-ea0c-48ee-9255-dc19fe64176a,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C0/X4/kc_import_3.json,False,
+C0/X5/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:01:15.253331+00:00,C0,X5,1,kc_import,gemini,"WITH ranked_orders AS
+  (SELECT o.person_key,
+          o.ordered_at,
+          ROW_NUMBER() OVER (PARTITION BY o.person_key
+                             ORDER BY o.ordered_at ASC, o.order_id ASC) AS order_seq
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.person_key IS NOT NULL
+     AND o.is_cancelled = FALSE
+     AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     first_two_orders AS
+  (SELECT person_key,
+          MAX(CASE
+                  WHEN order_seq = 1 THEN ordered_at
+              END) AS first_ordered_at,
+          MAX(CASE
+                  WHEN order_seq = 2 THEN ordered_at
+              END) AS second_ordered_at
+   FROM ranked_orders
+   WHERE order_seq IN (1,
+                       2)
+   GROUP BY person_key
+   HAVING second_ordered_at IS NOT NULL),
+     person_sessions AS
+  (SELECT f.person_key,
+          COUNT(s.session_key) AS session_count
+   FROM first_two_orders AS f
+   LEFT JOIN `dbt-gcp-enhance.c1_star.fct_sessions` AS s ON f.person_key = s.person_key
+   AND s.session_start_at > f.first_ordered_at
+   AND s.session_start_at <= f.second_ordered_at
+   GROUP BY f.person_key)
+SELECT m.member_rank,
+       COUNT(ps.person_key) AS persons,
+       SUM(ps.session_count) AS sessions,
+       ROUND(SAFE_DIVIDE(SUM(ps.session_count), COUNT(ps.person_key)), 4) AS avg_sessions_between
+FROM person_sessions AS ps
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON ps.person_key = m.person_key
+GROUP BY m.member_rank
+ORDER BY m.member_rank",0da0cbea3a4abcf4cd6a5f38670c609cff822b0f3ba2deeaa88669918a1683a1,True,ok,,38,2,3,,16892876,31457280,3933,d93d750c-6ae6-47ec-8625-21ff235b1efc,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,out/263a5fa8f4ca/C0/X5/kc_import_1.json,False,
+C0/X5/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:01:32.580251+00:00,C0,X5,2,kc_import,gemini,"WITH valid_orders AS
+  (SELECT o.order_id,
+          o.person_key,
+          o.ordered_at,
+          o.order_date
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.person_key IS NOT NULL
+     AND NOT o.is_cancelled
+     AND o.order_date BETWEEN '2020-11-01' AND '2021-01-31' ),
+     ranked_orders AS
+  (SELECT person_key,
+          ordered_at,
+          ROW_NUMBER() OVER(PARTITION BY person_key
+                            ORDER BY ordered_at ASC) AS rn
+   FROM valid_orders),
+     target_members AS
+  (SELECT r1.person_key,
+          r1.ordered_at AS first_order_at,
+          r2.ordered_at AS second_order_at
+   FROM ranked_orders r1
+   JOIN ranked_orders r2 ON r1.person_key = r2.person_key
+   AND r1.rn = 1
+   AND r2.rn = 2),
+     member_sessions AS
+  (SELECT tm.person_key,
+          COUNT(s.session_key) AS session_count
+   FROM target_members tm
+   LEFT JOIN `dbt-gcp-enhance.c1_star.fct_sessions` s ON tm.person_key = s.person_key
+   AND s.session_start_at > tm.first_order_at
+   AND s.session_start_at <= tm.second_order_at
+   GROUP BY tm.person_key)
+SELECT m.member_rank,
+       COUNT(tm.person_key) AS persons,
+       SUM(ms.session_count) AS sessions,
+       ROUND(AVG(ms.session_count), 4) AS avg_sessions_between
+FROM target_members tm
+JOIN `dbt-gcp-enhance.c1_star.dim_member` m ON tm.person_key = m.person_key
+JOIN member_sessions ms ON tm.person_key = ms.person_key
+GROUP BY m.member_rank
+ORDER BY persons DESC,
+         member_rank ASC",5dc700fd0d4b5e24cc7f9b1bd767ef6a582dab923bb47fb97d6941610941700a,True,ok,,41,4,4,,16855149,31457280,14849,cc3ef744-2273-42cb-8ddb-cb50fdb4c207,4,dbecaadf743eb2dc6253b9c5547f5981702813b3b78454b9500290c836a521f8,1,out/263a5fa8f4ca/C0/X5/kc_import_2.json,False,
+C0/X5/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:01:54.692775+00:00,C0,X5,3,kc_import,gemini,"WITH valid_orders AS
+  (SELECT o.person_key,
+          o.order_id,
+          o.ordered_at,
+          ROW_NUMBER() OVER (PARTITION BY o.person_key
+                             ORDER BY o.ordered_at ASC, o.order_id ASC) AS order_seq
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.is_cancelled = FALSE
+     AND o.person_key IS NOT NULL
+     AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     two_or_more_orders AS
+  (SELECT person_key,
+          MAX(CASE
+                  WHEN order_seq = 1 THEN ordered_at
+              END) AS first_ordered_at,
+          MAX(CASE
+                  WHEN order_seq = 2 THEN ordered_at
+              END) AS second_ordered_at
+   FROM valid_orders
+   WHERE order_seq <= 2
+   GROUP BY person_key
+   HAVING COUNT(*) = 2),
+     person_sessions AS
+  (SELECT t.person_key,
+          COUNT(s.session_key) AS session_count
+   FROM two_or_more_orders AS t
+   LEFT JOIN `dbt-gcp-enhance.c1_star.fct_sessions` AS s ON t.person_key = s.person_key
+   AND s.session_start_at > t.first_ordered_at
+   AND s.session_start_at <= t.second_ordered_at
+   GROUP BY t.person_key)
+SELECT m.member_rank,
+       COUNT(ps.person_key) AS persons,
+       SUM(ps.session_count) AS sessions,
+       ROUND(AVG(ps.session_count), 4) AS avg_sessions_between
+FROM person_sessions AS ps
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON ps.person_key = m.person_key
+GROUP BY m.member_rank
+ORDER BY m.member_rank",e8e056a457bb923c1247bee2290567250612b5f99a3e9e6c15445423eb11eae1,True,ok,,38,2,3,,16892876,31457280,3704,2e04efdb-9a5c-4be0-836e-05204d14230f,4,dbecaadf743eb2dc6253b9c5547f5981702813b3b78454b9500290c836a521f8,1,out/263a5fa8f4ca/C0/X5/kc_import_3.json,False,
+C1/X1/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:02:19.961264+00:00,C1,X1,1,kc_import,gemini,"WITH viewed_categories AS
+  (SELECT DISTINCT s.person_key,
+                   p.category,
+                   v.user_pseudo_id
+   FROM `dbt-gcp-enhance.c1_star.fct_item_views` AS v
+   INNER JOIN `dbt-gcp-enhance.c1_star.fct_sessions` AS s ON v.session_key = s.session_key
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON v.product_id = p.product_id
+   WHERE v.view_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND s.person_key IS NOT NULL )
+SELECT p.category AS category,
+       COUNT(DISTINCT ol.person_key) AS persons,
+       COUNT(ol.order_line_id) AS lines,
+       SUM(ol.line_amount) AS sales_amount
+FROM `dbt-gcp-enhance.c1_star.fct_order_lines` AS ol
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON ol.product_id = p.product_id
+WHERE ol.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+  AND ol.is_cancelled = FALSE
+  AND ol.person_key IS NOT NULL
+  AND EXISTS
+    (SELECT 1
+     FROM viewed_categories AS vc
+     WHERE vc.person_key = ol.person_key
+       AND vc.category = p.category
+       AND vc.user_pseudo_id != ol.user_pseudo_id )
+GROUP BY p.category
+ORDER BY sales_amount DESC",7e6fa09f7ba3ea824f1d749f3b25c728435b9978440f97fb59de0b7fe48e37ab,True,ok,,26,3,1,,220798121,221249536,1125,6b214996-3616-4926-a93b-0c72fc9bb1b6,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C1/X1/kc_import_1.json,False,
+C1/X1/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:02:50.864088+00:00,C1,X1,2,kc_import,gemini,"WITH valid_order_lines AS
+  (SELECT ol.order_line_id,
+          ol.order_id,
+          ol.person_key,
+          ol.user_pseudo_id AS order_user_pseudo_id,
+          ol.order_date,
+          p.category,
+          ol.line_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines` AS ol
+   JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON ol.product_id = p.product_id
+   WHERE ol.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND ol.is_cancelled = FALSE
+     AND ol.person_key IS NOT NULL ),
+     views_by_person AS
+  (SELECT DISTINCT s.person_key,
+                   v.user_pseudo_id AS view_user_pseudo_id,
+                   p.category
+   FROM `dbt-gcp-enhance.c1_star.fct_item_views` AS v
+   JOIN `dbt-gcp-enhance.c1_star.fct_sessions` AS s ON v.session_key = s.session_key
+   JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON v.product_id = p.product_id
+   WHERE v.view_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND s.person_key IS NOT NULL )
+SELECT ol.category,
+       COUNT(DISTINCT ol.person_key) AS persons,
+       COUNT(DISTINCT ol.order_line_id) AS lines,
+       SUM(ol.line_amount) AS sales_amount
+FROM valid_order_lines AS ol
+WHERE EXISTS
+    (SELECT 1
+     FROM views_by_person AS vp
+     WHERE vp.person_key = ol.person_key
+       AND vp.category = ol.category
+       AND vp.view_user_pseudo_id != ol.order_user_pseudo_id )
+GROUP BY ol.category
+ORDER BY sales_amount DESC",b015b615521c154b49c733ce0d8aa8f49d096c41f37e853d4b7f10c2b4215883,True,ok,,35,3,2,,220798121,221249536,1783,1d285b02-fc21-4021-9051-19ef1d9bf2e6,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C1/X1/kc_import_2.json,False,
+C1/X1/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:03:18.911273+00:00,C1,X1,3,kc_import,gemini,"WITH device_person_mapping AS
+  (SELECT DISTINCT user_pseudo_id,
+                   person_key
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions`
+   WHERE person_key IS NOT NULL
+   UNION DISTINCT SELECT DISTINCT user_pseudo_id,
+                                  person_key
+   FROM `dbt-gcp-enhance.c1_star.fct_orders`
+   WHERE person_key IS NOT NULL ),
+     VIEWS AS
+  (SELECT DISTINCT m.person_key,
+                   iv.user_pseudo_id AS view_user_pseudo_id,
+                   p.category
+   FROM `dbt-gcp-enhance.c1_star.fct_item_views` AS iv
+   JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON iv.product_id = p.product_id
+   JOIN device_person_mapping AS m ON iv.user_pseudo_id = m.user_pseudo_id
+   WHERE iv.view_date BETWEEN '2020-11-01' AND '2021-01-31' ), target_order_lines AS
+  (SELECT ol.order_line_id,
+          ol.person_key,
+          ol.line_amount,
+          p.category
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines` AS ol
+   JOIN `dbt-gcp-enhance.c1_star.dim_product` AS p ON ol.product_id = p.product_id
+   WHERE ol.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND ol.is_cancelled = FALSE
+     AND ol.person_key IS NOT NULL
+     AND EXISTS
+       (SELECT 1
+        FROM VIEWS AS v
+        WHERE v.person_key = ol.person_key
+          AND v.category = p.category
+          AND v.view_user_pseudo_id != ol.user_pseudo_id ) )
+SELECT category,
+       COUNT(DISTINCT person_key) AS persons,
+       COUNT(order_line_id) AS lines,
+       SUM(line_amount) AS sales_amount
+FROM target_order_lines
+GROUP BY category
+ORDER BY sales_amount DESC",9d37f2e0643cb7fa2cf5a36700c65522b722ad60e4bcdbf4c77710353858d294,True,ok,,39,3,3,,130249996,131072000,2237,7997f7bf-a97c-4d4d-9101-6bee31c12e75,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C1/X1/kc_import_3.json,False,
+C1/X2/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:03:43.891934+00:00,C1,X2,1,kc_import,gemini,"WITH target_members AS
+  (-- 2020年11月〜2021年1月に注文した会員（有効な注文を行った会員）
+ SELECT DISTINCT o.person_key,
+                 m.member_rank
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` o
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` m ON o.person_key = m.person_key
+   WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND NOT o.is_cancelled
+     AND o.person_key IS NOT NULL ),
+     order_metrics AS
+  (-- 期間内の有効な注文の注文数・売上
+ SELECT o.person_key,
+        COUNT(DISTINCT o.order_id) AS orders,
+        SUM(o.merchandise_amount) AS gross_sales
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` o
+   WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND NOT o.is_cancelled
+     AND o.person_key IS NOT NULL
+   GROUP BY o.person_key),
+     refund_metrics AS
+  (-- 期間内の注文に紐づく返品額（用語集：純売上を出すときは返品日ではなく元の注文の注文日に付けて差し引く）
+ SELECT o.person_key,
+        SUM(r.refund_amount) AS refund_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_returns` r
+   INNER JOIN `dbt-gcp-enhance.c1_star.fct_orders` o ON r.order_id = o.order_id
+   WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND NOT o.is_cancelled
+     AND o.person_key IS NOT NULL
+   GROUP BY o.person_key),
+     session_metrics AS
+  (-- その人たちのセッション数（対象期間内）
+ SELECT s.person_key,
+        COUNT(s.session_key) AS sessions
+   FROM `dbt-gcp-enhance.c1_star.fct_sessions` s
+   WHERE s.session_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND s.person_key IS NOT NULL
+   GROUP BY s.person_key)
+SELECT tm.member_rank,
+       COUNT(DISTINCT tm.person_key) AS persons,
+       SUM(COALESCE(om.orders, 0)) AS orders,
+       SUM(COALESCE(om.gross_sales, 0)) AS gross_sales,
+       SUM(COALESCE(rm.refund_amount, 0)) AS refund_amount,
+       ROUND(SAFE_DIVIDE(SUM(COALESCE(rm.refund_amount, 0)), SUM(COALESCE(om.gross_sales, 0))), 4) AS refund_rate,
+       SUM(COALESCE(sm.sessions, 0)) AS sessions,
+       ROUND(SAFE_DIVIDE(SUM(COALESCE(sm.sessions, 0)), COUNT(DISTINCT tm.person_key)), 4) AS sessions_per_person
+FROM target_members tm
+LEFT JOIN order_metrics om ON tm.person_key = om.person_key
+LEFT JOIN refund_metrics rm ON tm.person_key = rm.person_key
+LEFT JOIN session_metrics sm ON tm.person_key = sm.person_key
+GROUP BY tm.member_rank
+ORDER BY member_rank;",13700ddd87aa11e013979ff2a9884b9ea22128390b1ac1a21af9519d0bc0ae22,True,ok,,51,5,4,,16939851,41943040,134,25038f03-2847-443b-98d1-86859270f7eb,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C1/X2/kc_import_1.json,False,
+C1/X2/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:04:09.350981+00:00,C1,X2,2,kc_import,gemini,"WITH target_orders AS
+  (SELECT o.order_id,
+          o.person_key,
+          o.merchandise_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND NOT o.is_cancelled
+     AND o.person_key IS NOT NULL ),
+     target_persons AS
+  (SELECT DISTINCT o.person_key,
+                   m.member_rank
+   FROM target_orders AS o
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key),
+     order_metrics AS
+  (SELECT m.member_rank,
+          COUNT(DISTINCT o.person_key) AS persons,
+          COUNT(DISTINCT o.order_id) AS orders,
+          SUM(o.merchandise_amount) AS gross_sales
+   FROM target_orders AS o
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+   GROUP BY m.member_rank),
+     return_metrics AS
+  (SELECT m.member_rank,
+          SUM(r.refund_amount) AS refund_amount
+   FROM target_orders AS o
+   INNER JOIN `dbt-gcp-enhance.c1_star.fct_returns` AS r ON o.order_id = r.order_id
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+   GROUP BY m.member_rank),
+     session_metrics AS
+  (SELECT tp.member_rank,
+          COUNT(DISTINCT s.session_key) AS sessions
+   FROM target_persons AS tp
+   INNER JOIN `dbt-gcp-enhance.c1_star.fct_sessions` AS s ON tp.person_key = s.person_key
+   GROUP BY tp.member_rank)
+SELECT om.member_rank,
+       om.persons,
+       om.orders,
+       om.gross_sales,
+       COALESCE(rm.refund_amount, 0) AS refund_amount,
+       ROUND(SAFE_DIVIDE(COALESCE(rm.refund_amount, 0), om.gross_sales), 4) AS refund_rate,
+       COALESCE(sm.sessions, 0) AS sessions,
+       ROUND(SAFE_DIVIDE(COALESCE(sm.sessions, 0), om.persons), 4) AS sessions_per_person
+FROM order_metrics AS om
+LEFT JOIN return_metrics AS rm ON om.member_rank = rm.member_rank
+LEFT JOIN session_metrics AS sm ON om.member_rank = sm.member_rank
+ORDER BY om.gross_sales DESC",1494fd5d34f916239c8cf57f0a2ffcb8109d793885ad258ac4815b8bda1b3ff7,True,ok,,46,7,5,,14058819,41943040,398,9b8f8cab-a6ae-4210-be45-da9cb46d5c10,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C1/X2/kc_import_2.json,False,
+C1/X2/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:04:28.978265+00:00,C1,X2,3,kc_import,gemini,"WITH target_members AS
+  (-- 2020年11月〜2021年1月に注文した会員（有効な注文のみ、person_key が NULL でないもの）
+ SELECT DISTINCT o.person_key,
+                 m.member_rank
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON o.person_key = m.person_key
+   WHERE o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND NOT o.is_cancelled
+     AND o.person_key IS NOT NULL ),
+     order_stats AS
+  (-- 該当期間の注文・売上・返金
+ SELECT tm.person_key,
+        COUNT(DISTINCT o.order_id) AS order_count,
+        SUM(o.merchandise_amount) AS gross_sales,
+        COALESCE(SUM(r.refund_amount), 0) AS refund_amount
+   FROM target_members tm
+   INNER JOIN `dbt-gcp-enhance.c1_star.fct_orders` o ON tm.person_key = o.person_key
+   AND o.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+   AND NOT o.is_cancelled
+   LEFT JOIN
+     (SELECT order_id,
+             SUM(refund_amount) AS refund_amount
+      FROM `dbt-gcp-enhance.c1_star.fct_returns`
+      GROUP BY order_id) r ON o.order_id = r.order_id
+   GROUP BY tm.person_key),
+     session_stats AS
+  (-- 該当期間における対象会員のセッション数（session_date が 2020-11-01〜2021-01-31）
+ SELECT tm.person_key,
+        COUNT(DISTINCT s.session_key) AS session_count
+   FROM target_members tm
+   LEFT JOIN `dbt-gcp-enhance.c1_star.fct_sessions` s ON tm.person_key = s.person_key
+   AND s.session_date BETWEEN '2020-11-01' AND '2021-01-31'
+   GROUP BY tm.person_key)
+SELECT tm.member_rank,
+       COUNT(DISTINCT tm.person_key) AS persons,
+       SUM(os.order_count) AS orders,
+       SUM(os.gross_sales) AS gross_sales,
+       SUM(os.refund_amount) AS refund_amount,
+       ROUND(SAFE_DIVIDE(SUM(os.refund_amount), SUM(os.gross_sales)), 4) AS refund_rate,
+       SUM(ss.session_count) AS sessions,
+       ROUND(SAFE_DIVIDE(SUM(ss.session_count), COUNT(DISTINCT tm.person_key)), 4) AS sessions_per_person
+FROM target_members tm
+LEFT JOIN order_stats os ON tm.person_key = os.person_key
+LEFT JOIN session_stats ss ON tm.person_key = ss.person_key
+GROUP BY tm.member_rank
+ORDER BY CASE tm.member_rank
+             WHEN 'platinum' THEN 1
+             WHEN 'gold' THEN 2
+             WHEN 'silver' THEN 3
+             WHEN 'bronze' THEN 4
+             ELSE 5
+         END;",e2ea1a9275d7b1235aa3b35e64d779804e3828f490918adcd73a96b32d90187f,True,ok,,52,6,3,,16939851,41943040,255,38d7fcf7-8c10-47a3-aa74-3468ed2d2948,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C1/X2/kc_import_3.json,False,
+C1/X3/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:04:50.587872+00:00,C1,X3,1,kc_import,gemini,"WITH valid_order_products AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines`
+   WHERE order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND NOT is_cancelled ),
+     returned_order_products AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_returns`),
+     pairs AS
+  (SELECT a.order_id,
+          a.product_id AS product_a,
+          b.product_id AS product_b,
+          (ra.order_id IS NOT NULL
+           OR rb.order_id IS NOT NULL) AS has_return
+   FROM valid_order_products AS a
+   INNER JOIN valid_order_products AS b ON a.order_id = b.order_id
+   AND a.product_id < b.product_id
+   LEFT JOIN returned_order_products AS ra ON a.order_id = ra.order_id
+   AND a.product_id = ra.product_id
+   LEFT JOIN returned_order_products AS rb ON b.order_id = rb.order_id
+   AND b.product_id = rb.product_id),
+     agg AS
+  (SELECT product_a,
+          product_b,
+          COUNT(*) AS orders,
+          ROUND(SAFE_DIVIDE(COUNTIF(has_return), COUNT(*)), 4) AS return_order_rate
+   FROM pairs
+   GROUP BY product_a,
+            product_b)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+                         product_a,
+                         product_b,
+                         orders,
+                         return_order_rate
+FROM agg
+ORDER BY rank_no
+LIMIT 5",b85516641412153590f065fda7cec675281fb0d174cf91378bcadbe028027e9c,True,ok,,40,3,4,,369322,20971520,1224,f86d58f2-6dc2-45f5-9c2a-af33b48dd373,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C1/X3/kc_import_1.json,False,
+C1/X3/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:05:12.807153+00:00,C1,X3,2,kc_import,gemini,"WITH valid_order_lines AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines`
+   WHERE order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND is_cancelled = FALSE ),
+     product_pairs AS
+  (SELECT l1.order_id,
+          l1.product_id AS product_a,
+          l2.product_id AS product_b
+   FROM valid_order_lines AS l1
+   INNER JOIN valid_order_lines AS l2 ON l1.order_id = l2.order_id
+   AND l1.product_id < l2.product_id),
+     returned_items AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_returns`),
+     pair_orders_with_return AS
+  (SELECT p.order_id,
+          p.product_a,
+          p.product_b,
+          CASE
+              WHEN r1.product_id IS NOT NULL
+                   OR r2.product_id IS NOT NULL THEN 1
+              ELSE 0
+          END AS has_return
+   FROM product_pairs AS p
+   LEFT JOIN returned_items AS r1 ON p.order_id = r1.order_id
+   AND p.product_a = r1.product_id
+   LEFT JOIN returned_items AS r2 ON p.order_id = r2.order_id
+   AND p.product_b = r2.product_id),
+     aggregated_pairs AS
+  (SELECT product_a,
+          product_b,
+          COUNT(DISTINCT order_id) AS orders,
+          ROUND(SAFE_DIVIDE(SUM(has_return), COUNT(DISTINCT order_id)), 4) AS return_order_rate
+   FROM pair_orders_with_return
+   GROUP BY product_a,
+            product_b)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+                         product_a,
+                         product_b,
+                         orders,
+                         return_order_rate
+FROM aggregated_pairs
+ORDER BY rank_no
+LIMIT 5;",f31ae542f9a4d88edba7d98298903f6c7060482f362fc0fc0e58202c2f555250,True,ok,,48,3,5,,369322,20971520,1152,04ca74e5-2cda-4210-b713-bc2f3d3e7c0d,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C1/X3/kc_import_2.json,False,
+C1/X3/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:05:36.991001+00:00,C1,X3,3,kc_import,gemini,"WITH valid_order_products AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines`
+   WHERE is_cancelled = FALSE
+     AND order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     order_pairs AS
+  (SELECT a.order_id,
+          a.product_id AS product_a,
+          b.product_id AS product_b
+   FROM valid_order_products AS a
+   INNER JOIN valid_order_products AS b ON a.order_id = b.order_id
+   AND a.product_id < b.product_id),
+     returns_by_order_product AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM `dbt-gcp-enhance.c1_star.fct_returns`),
+     pair_stats AS
+  (SELECT p.product_a,
+          p.product_b,
+          COUNT(DISTINCT p.order_id) AS orders,
+          ROUND(SAFE_DIVIDE(COUNT(DISTINCT CASE
+                                               WHEN r.order_id IS NOT NULL THEN p.order_id
+                                           END), COUNT(DISTINCT p.order_id)), 4) AS return_order_rate
+   FROM order_pairs AS p
+   LEFT JOIN returns_by_order_product AS r ON p.order_id = r.order_id
+   AND (r.product_id = p.product_a
+        OR r.product_id = p.product_b)
+   GROUP BY p.product_a,
+            p.product_b)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+                         product_a,
+                         product_b,
+                         orders,
+                         return_order_rate
+FROM pair_stats
+ORDER BY rank_no ASC
+LIMIT 5",cb11bf3f9f94aeec1628584823d62d09458a7b2eaa9ad2dd10d6866424e4d7a1,True,ok,,39,2,4,,369322,20971520,1116,8db628e9-7ab1-4ebb-8369-64ef789c833e,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C1/X3/kc_import_3.json,False,
+C1/X4/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:05:58.804823+00:00,C1,X4,1,kc_import,gemini,"WITH valid_lines AS
+  (SELECT order_id,
+          product_id,
+          line_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines`
+   WHERE order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND is_cancelled = FALSE ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS sales_amount
+   FROM valid_lines
+   GROUP BY product_id),
+     seed AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY sales_amount DESC, product_id ASC
+   LIMIT 1),
+     hop1 AS
+  (SELECT DISTINCT l2.product_id
+   FROM valid_lines AS l1
+   INNER JOIN seed AS s ON l1.product_id = s.seed_product_id
+   INNER JOIN valid_lines AS l2 ON l1.order_id = l2.order_id
+   WHERE l2.product_id != s.seed_product_id ),
+     hop2 AS
+  (SELECT DISTINCT l2.product_id
+   FROM valid_lines AS l1
+   INNER JOIN hop1 AS h1 ON l1.product_id = h1.product_id
+   INNER JOIN valid_lines AS l2 ON l1.order_id = l2.order_id
+   LEFT JOIN seed AS s ON l2.product_id = s.seed_product_id
+   LEFT JOIN hop1 AS h1_excl ON l2.product_id = h1_excl.product_id
+   WHERE s.seed_product_id IS NULL
+     AND h1_excl.product_id IS NULL ),
+     hops AS
+  (SELECT 1 AS hop,
+          product_id
+   FROM hop1
+   UNION ALL SELECT 2 AS hop,
+                    product_id
+   FROM hop2)
+SELECT s.seed_product_id,
+       h.hop,
+       COUNT(DISTINCT h.product_id) AS products,
+       SUM(ps.sales_amount) AS sales_amount
+FROM hops AS h
+CROSS JOIN seed AS s
+INNER JOIN product_sales AS ps ON h.product_id = ps.product_id
+GROUP BY s.seed_product_id,
+         h.hop
+ORDER BY h.hop",5df88c956692041312e98664e75008939dc41b6918e6d8197bb3b6fff7b22324,True,ok,,49,8,6,,585095,10485760,108,0a5cc53a-bace-4b1b-be6c-0df59e8d7254,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C1/X4/kc_import_1.json,False,
+C1/X4/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:06:18.976459+00:00,C1,X4,2,kc_import,gemini,"WITH valid_lines AS
+  (SELECT order_id,
+          product_id,
+          line_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines`
+   WHERE is_cancelled = FALSE
+     AND order_date BETWEEN '2020-11-01' AND '2021-01-31' ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS sales_amount
+   FROM valid_lines
+   GROUP BY product_id),
+     seed AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY sales_amount DESC, product_id ASC
+   LIMIT 1),
+     hop1_products AS
+  (SELECT DISTINCT vl2.product_id
+   FROM valid_lines AS vl1
+   INNER JOIN seed AS s ON vl1.product_id = s.seed_product_id
+   INNER JOIN valid_lines AS vl2 ON vl1.order_id = vl2.order_id
+   WHERE vl2.product_id != s.seed_product_id ),
+     hop2_products AS
+  (SELECT DISTINCT vl2.product_id
+   FROM valid_lines AS vl1
+   INNER JOIN hop1_products AS h1 ON vl1.product_id = h1.product_id
+   INNER JOIN valid_lines AS vl2 ON vl1.order_id = vl2.order_id
+   CROSS JOIN seed AS s
+   LEFT JOIN hop1_products AS h1_excl ON vl2.product_id = h1_excl.product_id
+   WHERE vl2.product_id != s.seed_product_id
+     AND h1_excl.product_id IS NULL ),
+     hop_summary AS
+  (SELECT 1 AS hop,
+          COUNT(DISTINCT h1.product_id) AS products,
+          SUM(ps.sales_amount) AS sales_amount
+   FROM hop1_products AS h1
+   INNER JOIN product_sales AS ps ON h1.product_id = ps.product_id
+   UNION ALL SELECT 2 AS hop,
+                    COUNT(DISTINCT h2.product_id) AS products,
+                    SUM(ps.sales_amount) AS sales_amount
+   FROM hop2_products AS h2
+   INNER JOIN product_sales AS ps ON h2.product_id = ps.product_id)
+SELECT s.seed_product_id,
+       hs.hop,
+       hs.products,
+       hs.sales_amount
+FROM hop_summary AS hs
+CROSS JOIN seed AS s
+ORDER BY hs.hop ASC",ba026c32c2cd916d61d4e33669bf7aa04521a53443969bac4815a019489534ce,True,ok,,50,9,6,,585095,10485760,115,99416f60-e571-432b-a317-9060ad1d3190,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C1/X4/kc_import_2.json,False,
+C1/X4/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:06:46.492224+00:00,C1,X4,3,kc_import,gemini,"WITH valid_lines AS
+  (SELECT order_id,
+          product_id,
+          line_amount
+   FROM `dbt-gcp-enhance.c1_star.fct_order_lines`
+   WHERE order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND is_cancelled = FALSE ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS total_sales
+   FROM valid_lines
+   GROUP BY product_id),
+     seed AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY total_sales DESC, product_id ASC
+   LIMIT 1), -- Orders containing the seed product
+seed_orders AS
+  (SELECT DISTINCT l.order_id
+   FROM valid_lines l
+   CROSS JOIN seed s
+   WHERE l.product_id = s.seed_product_id ), -- Hop 1 products: products in seed_orders, except seed product
+hop1_products AS
+  (SELECT DISTINCT l.product_id
+   FROM valid_lines l
+   INNER JOIN seed_orders so ON l.order_id = so.order_id
+   CROSS JOIN seed s
+   WHERE l.product_id != s.seed_product_id ), -- Orders containing hop 1 products
+hop1_orders AS
+  (SELECT DISTINCT l.order_id
+   FROM valid_lines l
+   INNER JOIN hop1_products h1 ON l.product_id = h1.product_id), -- Hop 2 products: products in hop1_orders, excluding seed and hop1 products
+hop2_products AS
+  (SELECT DISTINCT l.product_id
+   FROM valid_lines l
+   INNER JOIN hop1_orders ho ON l.order_id = ho.order_id
+   CROSS JOIN seed s
+   WHERE l.product_id != s.seed_product_id
+     AND l.product_id NOT IN
+       (SELECT product_id
+        FROM hop1_products) ),
+                                                                                                                                             hop_assignments AS
+  (SELECT 1 AS hop,
+          product_id
+   FROM hop1_products
+   UNION ALL SELECT 2 AS hop,
+                    product_id
+   FROM hop2_products)
+SELECT s.seed_product_id,
+       h.hop,
+       COUNT(DISTINCT h.product_id) AS products,
+       SUM(ps.total_sales) AS sales_amount
+FROM hop_assignments h
+CROSS JOIN seed s
+INNER JOIN product_sales ps ON h.product_id = ps.product_id
+GROUP BY s.seed_product_id,
+         h.hop
+ORDER BY h.hop;",2b15ebcaff32157a4d341826610441e2a2caa01d67651b9e9a122f18a93a1ccb,True,ok,,58,8,8,,585095,10485760,212,6bcded23-6e9b-460e-81d4-07e7f59d1d78,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C1/X4/kc_import_3.json,False,
+C1/X5/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:07:08.042279+00:00,C1,X5,1,kc_import,gemini,"WITH ranked_orders AS
+  (SELECT o.person_key,
+          o.ordered_at,
+          ROW_NUMBER() OVER (PARTITION BY o.person_key
+                             ORDER BY o.ordered_at ASC, o.order_id ASC) AS order_rn
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.person_key IS NOT NULL
+     AND NOT o.is_cancelled
+     AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     two_orders AS
+  (SELECT person_key,
+          MAX(IF(order_rn = 1, ordered_at, NULL)) AS first_order_at,
+          MAX(IF(order_rn = 2, ordered_at, NULL)) AS second_order_at
+   FROM ranked_orders
+   WHERE order_rn <= 2
+   GROUP BY person_key
+   HAVING COUNT(*) = 2),
+     person_sessions AS
+  (SELECT t.person_key,
+          COUNT(s.session_key) AS session_count
+   FROM two_orders AS t
+   LEFT JOIN `dbt-gcp-enhance.c1_star.fct_sessions` AS s ON t.person_key = s.person_key
+   AND s.session_start_at > t.first_order_at
+   AND s.session_start_at <= t.second_order_at
+   GROUP BY t.person_key)
+SELECT m.member_rank,
+       COUNT(ps.person_key) AS persons,
+       SUM(ps.session_count) AS sessions,
+       ROUND(SAFE_DIVIDE(SUM(ps.session_count), COUNT(ps.person_key)), 4) AS avg_sessions_between
+FROM person_sessions AS ps
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON ps.person_key = m.person_key
+GROUP BY m.member_rank
+ORDER BY m.member_rank",b27e34996df0634af6024ea71b0218cff71996d30341ee6f9560512069d93e14,True,ok,,33,2,3,,16892876,31457280,4021,cb43a2a3-1534-4fbe-b273-c82ce4edd5ba,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,out/263a5fa8f4ca/C1/X5/kc_import_1.json,False,
+C1/X5/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:07:32.930715+00:00,C1,X5,2,kc_import,gemini,"WITH ranked_orders AS
+  (SELECT o.person_key,
+          o.ordered_at,
+          ROW_NUMBER() OVER (PARTITION BY o.person_key
+                             ORDER BY o.ordered_at ASC, o.order_id ASC) AS order_rn
+   FROM `dbt-gcp-enhance.c1_star.fct_orders` AS o
+   WHERE o.is_cancelled = FALSE
+     AND o.person_key IS NOT NULL
+     AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     qualifying_members AS
+  (SELECT person_key,
+          MAX(CASE
+                  WHEN order_rn = 1 THEN ordered_at
+              END) AS first_ordered_at,
+          MAX(CASE
+                  WHEN order_rn = 2 THEN ordered_at
+              END) AS second_ordered_at
+   FROM ranked_orders
+   WHERE order_rn <= 2
+   GROUP BY person_key
+   HAVING COUNT(*) = 2),
+     member_sessions AS
+  (SELECT qm.person_key,
+          COUNT(s.session_key) AS session_count
+   FROM qualifying_members AS qm
+   LEFT JOIN `dbt-gcp-enhance.c1_star.fct_sessions` AS s ON qm.person_key = s.person_key
+   AND s.session_start_at > qm.first_ordered_at
+   AND s.session_start_at <= qm.second_ordered_at
+   GROUP BY qm.person_key)
+SELECT m.member_rank,
+       COUNT(*) AS persons,
+       SUM(ms.session_count) AS sessions,
+       ROUND(AVG(ms.session_count), 4) AS avg_sessions_between
+FROM member_sessions AS ms
+INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON ms.person_key = m.person_key
+GROUP BY m.member_rank
+ORDER BY m.member_rank",39663ef4d423dc0b72cebc1964c715a8131da34c6ebd41ff57909ce95b9d0f44,True,ok,,37,2,3,,16892876,31457280,4069,ca0491a8-c558-4fdb-9d36-97d5d3357731,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,out/263a5fa8f4ca/C1/X5/kc_import_2.json,False,
+C1/X5/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:07:59.690073+00:00,C1,X5,3,kc_import,gemini,"WITH valid_orders AS
+  (SELECT person_key,
+          order_id,
+          ordered_at,
+          ROW_NUMBER() OVER (PARTITION BY person_key
+                             ORDER BY ordered_at ASC, order_id ASC) AS order_seq,
+                            COUNT(*) OVER (PARTITION BY person_key) AS total_orders
+   FROM `dbt-gcp-enhance.c1_star.fct_orders`
+   WHERE person_key IS NOT NULL
+     AND NOT is_cancelled
+     AND order_date BETWEEN '2020-11-01' AND '2021-01-31' ),
+     target_members AS
+  (SELECT vo.person_key,
+          m.member_rank,
+          MAX(CASE
+                  WHEN vo.order_seq = 1 THEN vo.ordered_at
+              END) AS first_order_at,
+          MAX(CASE
+                  WHEN vo.order_seq = 2 THEN vo.ordered_at
+              END) AS second_order_at
+   FROM valid_orders AS vo
+   INNER JOIN `dbt-gcp-enhance.c1_star.dim_member` AS m ON vo.person_key = m.person_key
+   WHERE vo.total_orders >= 2
+   GROUP BY vo.person_key,
+            m.member_rank),
+     member_sessions AS
+  (SELECT tm.person_key,
+          tm.member_rank,
+          COUNT(s.session_key) AS session_count
+   FROM target_members AS tm
+   LEFT JOIN `dbt-gcp-enhance.c1_star.fct_sessions` AS s ON tm.person_key = s.person_key
+   AND s.session_start_at > tm.first_order_at
+   AND s.session_start_at <= tm.second_order_at
+   GROUP BY tm.person_key,
+            tm.member_rank)
+SELECT member_rank,
+       COUNT(person_key) AS persons,
+       SUM(session_count) AS sessions,
+       ROUND(SAFE_DIVIDE(SUM(session_count), COUNT(person_key)), 4) AS avg_sessions_between
+FROM member_sessions
+GROUP BY member_rank
+ORDER BY member_rank",d430b0c9f12dd517575e64d549405cabb83737c4ba6b454a3207a915455ff098,True,ok,,42,2,3,,16892876,31457280,7205,6ecd5cbc-49d0-4323-8c07-1fd6b6dc68ae,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,out/263a5fa8f4ca/C1/X5/kc_import_3.json,False,
+C2/X1/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:08:32.500078+00:00,C2,X1,1,kc_import,gemini,"WITH purchase_lines AS (
+  SELECT DISTINCT
+    hk_order_product_l,
+    line_amount,
+    category,
+    master_hk_member_h,
+    order_hk_device_h
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH
+      (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+      <-[:link_order_product_to_hub_order]-(lop:link_order_product)
+      <-[:sat_order_line_history_to_link_order_product]-(sol:sat_order_line_history),
+      (lop)-[:link_order_product_to_hub_product]->(p:hub_product)
+      <-[:sat_product_history_to_hub_product]-(sp:sat_product_history),
+      (o)<-[:link_order_device_to_hub_order]-(lod:link_order_device)
+      -[:link_order_device_to_hub_device]->(d:hub_device)
+      <-[:link_member_device_to_hub_device]-(lmd:link_member_device)
+      -[:link_member_device_to_hub_member]->(m:hub_member)
+      <-[:sal_member_to_hub_member]-(sal:sal_member)
+      -[:sal_member_to_master_hub_member]->(mm:hub_member)
+    WHERE so.ledts IS NULL
+      AND so.order_status = 'completed'
+      AND so.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+      AND sol.ledts IS NULL
+      AND sp.ledts IS NULL
+      AND sp.effective_to IS NULL
+    RETURN
+      lop.hk_order_product_l AS hk_order_product_l,
+      sol.line_amount AS line_amount,
+      sp.category AS category,
+      mm.hk_member_h AS master_hk_member_h,
+      d.hk_device_h AS order_hk_device_h
+  )
+),
+view_events AS (
+  SELECT DISTINCT
+    master_hk_member_h,
+    view_hk_device_h,
+    category
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH
+      (ev:nh_link_ga4_event)-[:nh_link_ga4_event_to_hub_device]->(d:hub_device)
+      <-[:link_member_device_to_hub_device]-(lmd:link_member_device)
+      -[:link_member_device_to_hub_member]->(m:hub_member)
+      <-[:sal_member_to_hub_member]-(sal:sal_member)
+      -[:sal_member_to_master_hub_member]->(mm:hub_member),
+      (ev)<-[:nh_link_ga4_event_item_to_nh_link_ga4_event]-(evi:nh_link_ga4_event_item)
+      -[:nh_link_ga4_event_item_to_hub_product]->(p:hub_product)
+      <-[:sat_product_history_to_hub_product]-(sp:sat_product_history)
+    WHERE ev.event_name = 'view_item'
+      AND ev.event_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+      AND sp.ledts IS NULL
+      AND sp.effective_to IS NULL
+    RETURN
+      mm.hk_member_h AS master_hk_member_h,
+      d.hk_device_h AS view_hk_device_h,
+      sp.category AS category
+  )
+),
+matched_lines AS (
+  SELECT DISTINCT
+    pl.hk_order_product_l,
+    pl.category,
+    pl.master_hk_member_h,
+    pl.line_amount
+  FROM purchase_lines AS pl
+  INNER JOIN view_events AS ve
+    ON pl.master_hk_member_h = ve.master_hk_member_h
+    AND pl.category = ve.category
+    AND pl.order_hk_device_h <> ve.view_hk_device_h
+)
+SELECT
+  category,
+  COUNT(DISTINCT master_hk_member_h) AS persons,
+  COUNT(DISTINCT hk_order_product_l) AS lines,
+  SUM(line_amount) AS sales_amount
+FROM matched_lines
+GROUP BY category
+ORDER BY sales_amount DESC",93fdde4c65492e4e53f304a3115acff9a191420f5f6d292c130434b87d648340,True,ok,,81,,,"ParseError: Expecting ). Line 10, Col: 9.",768509748,768606208,10393,b8a5628b-1e31-4b96-b0da-8156ffdf70e1,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C2/X1/kc_import_1.json,False,
+C2/X1/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:09:03.432873+00:00,C2,X1,2,kc_import,gemini,"SELECT
+  category,
+  COUNT(DISTINCT hk_master_member_h) AS persons,
+  COUNT(DISTINCT hk_order_product_l) AS lines,
+  SUM(line_amount) AS sales_amount
+FROM GRAPH_TABLE(
+  `dbt-gcp-enhance.c2_graph.c2_graph`
+  MATCH
+    -- Order and its completion status & date
+    (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order),
+    -- Order line and product
+    (sol:sat_order_line_history)-[:sat_order_line_history_to_link_order_product]->(lop:link_order_product),
+    (lop)-[:link_order_product_to_hub_order]->(o),
+    (lop)-[:link_order_product_to_hub_product]->(p:hub_product),
+    (sp:sat_product_state_history)-[:sat_product_state_history_to_hub_product]->(p),
+    -- Order device and member identity
+    (lod:link_order_device)-[:link_order_device_to_hub_order]->(o),
+    (lod)-[:link_order_device_to_hub_device]->(d_order:hub_device),
+    (lmd_order:link_member_device)-[:link_member_device_to_hub_device]->(d_order),
+    (lmd_order)-[:link_member_device_to_hub_member]->(m_order:hub_member),
+    (sal_order:sal_member)-[:sal_member_to_hub_member]->(m_order),
+    (sal_order)-[:sal_member_to_master_hub_member]->(master:hub_member),
+
+    -- Other device linked to the same master member
+    (sal_view:sal_member)-[:sal_member_to_master_hub_member]->(master),
+    (sal_view)-[:sal_member_to_hub_member]->(m_view:hub_member),
+    (lmd_view:link_member_device)-[:link_member_device_to_hub_member]->(m_view),
+    (lmd_view)-[:link_member_device_to_hub_device]->(d_view:hub_device),
+
+    -- GA4 view_item event on the other device for the same category
+    (ev:nh_link_ga4_event)-[:nh_link_ga4_event_to_hub_device]->(d_view),
+    (evi:nh_link_ga4_event_item)-[:nh_link_ga4_event_item_to_nh_link_ga4_event]->(ev),
+    (evi)-[:nh_link_ga4_event_item_to_hub_product]->(p_view:hub_product),
+    (sp_view:sat_product_state_history)-[:sat_product_state_history_to_hub_product]->(p_view)
+
+  WHERE so.ledts IS NULL
+    AND so.order_status = 'completed'
+    AND so.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+    AND sol.ledts IS NULL
+    AND sp.ledts IS NULL
+    AND sp_view.ledts IS NULL
+    AND d_view.hk_device_h != d_order.hk_device_h
+    AND ev.event_name = 'view_item'
+    AND ev.event_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+    AND sp_view.category = sp.category
+
+  RETURN
+    sp.category AS category,
+    master.hk_member_h AS hk_master_member_h,
+    lop.hk_order_product_l AS hk_order_product_l,
+    sol.line_amount AS line_amount
+)
+GROUP BY category
+ORDER BY category",d5b5458defc95eba40946ab79e252c51885e98033c57e658d3a7ee295654e181,False,(Campus Collection) sales_amount: 答え 22 / 正解 11; (Home/Sale/) sales_amount: 答え 10 / 正解 5; (Accessories) sales_amount: 答え 134.4 / 正解 19.2; (Home/Apparel/Hats/) sales_amount: 答え 40 / 正解 10; (Bags) sales_amount: 答え 350 / 正解 70 ...,,45,,,"ParseError: Expecting ). Line 8, Col: 7.",777542126,778043392,17049,268d0395-30ac-497d-ab2d-a750191fb8ee,8,48dd08626e11d5b9e46ea02619c2feeff2660d3388ebd7114fa6bf8f5ad86259,1,out/263a5fa8f4ca/C2/X1/kc_import_2.json,False,
+C2/X1/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:09:46.338740+00:00,C2,X1,3,kc_import,gemini,"SELECT
+  category,
+  COUNT(DISTINCT person_id) AS persons,
+  COUNT(DISTINCT hk_order_product_l) AS lines,
+  SUM(line_amount) AS sales_amount
+FROM (
+  SELECT DISTINCT
+    ord.category,
+    ord.person_id,
+    ord.hk_order_product_l,
+    ord.line_amount
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH
+      -- Order branch
+      (soh:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+        <-[:link_order_device_to_hub_order]-(lod:link_order_device)
+        -[:link_order_device_to_hub_device]->(d1:hub_device)
+        <-[:link_member_device_to_hub_device]-(lmd1:link_member_device)
+        -[:link_member_device_to_hub_member]->(m1:hub_member)
+        <-[:sal_member_to_hub_member]-(sal1:sal_member)
+        -[:sal_member_to_master_hub_member]->(master:hub_member),
+      (o)<-[:link_order_product_to_hub_order]-(lop:link_order_product)
+        -[:link_order_product_to_hub_product]->(p1:hub_product)
+        <-[:sat_product_state_history_to_hub_product]-(spsh1:sat_product_state_history),
+      (lop)<-[:sat_order_line_history_to_link_order_product]-(solh:sat_order_line_history),
+      -- Browse branch on another device
+      (master)<-[:sal_member_to_master_hub_member]-(sal2:sal_member)
+        -[:sal_member_to_hub_member]->(m2:hub_member)
+        <-[:link_member_device_to_hub_member]-(lmd2:link_member_device)
+        -[:link_member_device_to_hub_device]->(d2:hub_device)
+        <-[:nh_link_ga4_event_to_hub_device]-(ev:nh_link_ga4_event)
+        <-[:nh_link_ga4_event_item_to_nh_link_ga4_event]-(evi:nh_link_ga4_event_item)
+        -[:nh_link_ga4_event_item_to_hub_product]->(p2:hub_product)
+        <-[:sat_product_state_history_to_hub_product]-(spsh2:sat_product_state_history)
+    WHERE
+      soh.ledts IS NULL
+      AND soh.order_status = 'completed'
+      AND soh.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+      AND solh.ledts IS NULL
+      AND spsh1.ledts IS NULL
+      AND spsh2.ledts IS NULL
+      AND d1.hk_device_h != d2.hk_device_h
+      AND ev.event_name = 'view_item'
+      AND ev.event_date BETWEEN '2020-11-01' AND '2021-01-31'
+      AND spsh1.category = spsh2.category
+    RETURN
+      spsh1.category AS category,
+      master.hk_member_h AS person_id,
+      lop.hk_order_product_l AS hk_order_product_l,
+      solh.line_amount AS line_amount
+  ) AS ord
+)
+GROUP BY category
+ORDER BY sales_amount DESC;",4edbca087439093537cb0d8e44b8a677ff8fd82220b08b1411f6e59bad733570,True,ok,,53,,,"ParseError: Expecting ). Line 14, Col: 9.",768469430,768606208,12001,f7760abe-c7bf-4c52-be7a-5c6b6a104f37,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C2/X1/kc_import_3.json,False,
+C2/X2/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:10:40.669683+00:00,C2,X2,1,kc_import,gemini,"WITH
+-- 1. Valid orders with their devices and gross sales
+order_base AS (
+  SELECT
+    order_id,
+    hk_order_h,
+    hk_device_h,
+    gross_sales
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (o:hub_order)<-[:sat_order_history_to_hub_order]-(so:sat_order_history),
+          (lod:link_order_device)-[:link_order_device_to_hub_order]->(o),
+          (lod)-[:link_order_device_to_hub_device]->(d:hub_device)
+    WHERE so.ledts IS NULL
+      AND so.order_status = 'completed'
+      AND so.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+    RETURN
+      o.order_id AS order_id,
+      o.hk_order_h AS hk_order_h,
+      d.hk_device_h AS hk_device_h,
+      so.merchandise_amount AS gross_sales
+  )
+),
+
+-- 2. Refund per order
+refund_base AS (
+  SELECT
+    ret_hk_order_h,
+    SUM(refund_amount) AS refund_amount
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (r:nh_link_return)
+    RETURN
+      r.hk_order_h AS ret_hk_order_h,
+      r.refund_amount AS refund_amount
+  )
+  GROUP BY ret_hk_order_h
+),
+
+order_data AS (
+  SELECT
+    ob.order_id,
+    ob.hk_order_h,
+    ob.hk_device_h,
+    ob.gross_sales,
+    COALESCE(rf.refund_amount, 0) AS refund_amount
+  FROM order_base ob
+  LEFT JOIN refund_base rf ON ob.hk_order_h = rf.ret_hk_order_h
+),
+
+-- 3. Device to Master Member and Rank mapping
+device_member_rank AS (
+  SELECT DISTINCT
+    hk_device_h,
+    master_member_id,
+    member_rank
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (lmd:link_member_device)-[:link_member_device_to_hub_device]->(d:hub_device),
+          (lmd)-[:link_member_device_to_hub_member]->(m:hub_member),
+          (sal:sal_member)-[:sal_member_to_hub_member]->(m),
+          (sal)-[:sal_member_to_master_hub_member]->(m_master:hub_member),
+          (smh:sat_member_history)-[:sat_member_history_to_hub_member]->(m_master)
+    WHERE smh.ledts IS NULL
+    RETURN
+      d.hk_device_h AS hk_device_h,
+      m_master.member_id AS master_member_id,
+      smh.member_rank AS member_rank
+  )
+),
+
+-- 4. Member orders
+member_orders AS (
+  SELECT
+    od.order_id,
+    dmr.master_member_id,
+    dmr.member_rank,
+    od.gross_sales,
+    od.refund_amount
+  FROM order_data od
+  JOIN device_member_rank dmr ON od.hk_device_h = dmr.hk_device_h
+),
+
+-- 5. Target members who placed an order in the period
+target_members AS (
+  SELECT DISTINCT
+    master_member_id,
+    member_rank
+  FROM member_orders
+),
+
+-- 6. Sessions for all devices linked to the target members
+member_sessions AS (
+  SELECT
+    tm.member_rank,
+    COUNT(DISTINCT ds.hk_session_h) AS sessions
+  FROM target_members tm
+  JOIN device_member_rank dmr ON tm.master_member_id = dmr.master_member_id
+  JOIN GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (lds:link_device_session)-[:link_device_session_to_hub_device]->(d:hub_device),
+          (lds)-[:link_device_session_to_hub_session]->(s:hub_session)
+    RETURN
+      d.hk_device_h AS hk_device_h,
+      s.hk_session_h AS hk_session_h
+  ) ds ON dmr.hk_device_h = ds.hk_device_h
+  GROUP BY tm.member_rank
+),
+
+-- 7. Orders and Sales aggregation per rank
+order_agg AS (
+  SELECT
+    member_rank,
+    COUNT(DISTINCT master_member_id) AS persons,
+    COUNT(DISTINCT order_id) AS orders,
+    SUM(gross_sales) AS gross_sales,
+    SUM(refund_amount) AS refund_amount
+  FROM member_orders
+  GROUP BY member_rank
+)
+
+SELECT
+  oa.member_rank,
+  oa.persons,
+  oa.orders,
+  oa.gross_sales,
+  oa.refund_amount,
+  ROUND(SAFE_DIVIDE(oa.refund_amount, oa.gross_sales), 4) AS refund_rate,
+  COALESCE(ms.sessions, 0) AS sessions,
+  ROUND(SAFE_DIVIDE(COALESCE(ms.sessions, 0), oa.persons), 4) AS sessions_per_person
+FROM order_agg oa
+LEFT JOIN member_sessions ms ON oa.member_rank = ms.member_rank
+ORDER BY
+  CASE oa.member_rank
+    WHEN 'platinum' THEN 1
+    WHEN 'gold' THEN 2
+    WHEN 'silver' THEN 3
+    WHEN 'bronze' THEN 4
+    ELSE 5
+  END;",ba337c52e3f5ec4b9440eb91efd067583464a4d27500bbe91c43b52656636591,True,ok,,125,,,"ParseError: Expecting ). Line 11, Col: 9.",57056399,209715200,2552,7ee25629-d46b-481a-abd4-1c90474e9e08,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C2/X2/kc_import_1.json,False,
+C2/X2/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:11:14.236436+00:00,C2,X2,2,kc_import,gemini,"WITH valid_orders AS (
+  SELECT DISTINCT
+    hk_order_h,
+    hk_master_member_h
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+          <-[:link_order_device_to_hub_order]-(:link_order_device)
+          -[:link_order_device_to_hub_device]->(d:hub_device)
+          <-[:link_member_device_to_hub_device]-(:link_member_device)
+          -[:link_member_device_to_hub_member]->(m:hub_member)
+          <-[:sal_member_to_hub_member]-(sal:sal_member)
+          -[:sal_member_to_master_hub_member]->(mm:hub_member)
+    WHERE so.ledts IS NULL
+      AND so.order_status = 'completed'
+      AND so.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+    RETURN
+      o.hk_order_h AS hk_order_h,
+      mm.hk_member_h AS hk_master_member_h
+  )
+),
+master_member_rank AS (
+  SELECT
+    hk_member_h,
+    member_rank
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (sm:sat_member_history)-[:sat_member_history_to_hub_member]->(m:hub_member)
+    WHERE sm.ledts IS NULL
+    RETURN
+      m.hk_member_h AS hk_member_h,
+      sm.member_rank AS member_rank
+  )
+),
+order_lines AS (
+  SELECT
+    hk_order_h,
+    SUM(line_amount) AS order_gross_sales
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (sol:sat_order_line_history)-[:sat_order_line_history_to_link_order_product]->(lop:link_order_product)
+          -[:link_order_product_to_hub_order]->(o:hub_order)
+    WHERE sol.ledts IS NULL
+    RETURN
+      o.hk_order_h AS hk_order_h,
+      sol.line_amount AS line_amount
+  )
+  GROUP BY hk_order_h
+),
+order_returns AS (
+  SELECT
+    hk_order_h,
+    SUM(refund_amount) AS order_refund_amount
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (r:nh_link_return)-[:nh_link_return_to_link_order_product]->(:link_order_product)
+          -[:link_order_product_to_hub_order]->(o:hub_order)
+    RETURN
+      o.hk_order_h AS hk_order_h,
+      r.refund_amount AS refund_amount
+  )
+  GROUP BY hk_order_h
+),
+person_orders_summary AS (
+  SELECT
+    vo.hk_master_member_h,
+    COUNT(DISTINCT vo.hk_order_h) AS orders,
+    COALESCE(SUM(ol.order_gross_sales), 0) AS gross_sales,
+    COALESCE(SUM(oret.order_refund_amount), 0) AS refund_amount
+  FROM valid_orders AS vo
+  LEFT JOIN order_lines AS ol
+    ON vo.hk_order_h = ol.hk_order_h
+  LEFT JOIN order_returns AS oret
+    ON vo.hk_order_h = oret.hk_order_h
+  GROUP BY vo.hk_master_member_h
+),
+person_sessions AS (
+  SELECT
+    hk_master_member_h,
+    COUNT(DISTINCT hk_session_h) AS sessions
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (mm:hub_member)<-[:sal_member_to_master_hub_member]-(:sal_member)
+          -[:sal_member_to_hub_member]->(:hub_member)
+          <-[:link_member_device_to_hub_member]-(:link_member_device)
+          -[:link_member_device_to_hub_device]->(:hub_device)
+          <-[:link_device_session_to_hub_device]-(:link_device_session)
+          -[:link_device_session_to_hub_session]->(s:hub_session)
+    RETURN
+      mm.hk_member_h AS hk_master_member_h,
+      s.hk_session_h AS hk_session_h
+  )
+  GROUP BY hk_master_member_h
+)
+SELECT
+  mmr.member_rank,
+  COUNT(DISTINCT pos.hk_master_member_h) AS persons,
+  SUM(pos.orders) AS orders,
+  SUM(pos.gross_sales) AS gross_sales,
+  SUM(pos.refund_amount) AS refund_amount,
+  ROUND(SAFE_DIVIDE(SUM(pos.refund_amount), SUM(pos.gross_sales)), 4) AS refund_rate,
+  SUM(COALESCE(ps.sessions, 0)) AS sessions,
+  ROUND(SAFE_DIVIDE(SUM(COALESCE(ps.sessions, 0)), COUNT(DISTINCT pos.hk_master_member_h)), 4) AS sessions_per_person
+FROM person_orders_summary AS pos
+INNER JOIN master_member_rank AS mmr
+  ON pos.hk_master_member_h = mmr.hk_member_h
+LEFT JOIN person_sessions AS ps
+  ON pos.hk_master_member_h = ps.hk_master_member_h
+GROUP BY mmr.member_rank
+ORDER BY gross_sales DESC",8f336dbc65c774b9988b00aabfa3fd0afc3e27bc43ef7c68e91a0ae0de6aa0e9,True,ok,,110,,,"ParseError: Expecting ). Line 7, Col: 9.",57981129,209715200,1535,2e60c417-0f6c-41a6-ac19-c9e625e0f7ce,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C2/X2/kc_import_2.json,False,
+C2/X2/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:11:51.669879+00:00,C2,X2,3,kc_import,gemini,"WITH member_master AS (
+  SELECT
+    m_id,
+    master_m_id,
+    member_rank
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (m:hub_member)<-[:sal_member_to_hub_member]-(sal:sal_member)-[:sal_member_to_master_hub_member]->(master:hub_member),
+          (master)<-[:sat_member_history_to_hub_member]-(sm:sat_member_history)
+    WHERE sm.ledts IS NULL
+    RETURN
+      m.hk_member_h AS m_id,
+      master.hk_member_h AS master_m_id,
+      sm.member_rank AS member_rank
+  )
+),
+member_devices AS (
+  SELECT DISTINCT
+    master_m_id,
+    member_rank,
+    d_id
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (m:hub_member)<-[:link_member_device_to_hub_member]-(lmd:link_member_device)-[:link_member_device_to_hub_device]->(d:hub_device)
+    RETURN
+      m.hk_member_h AS m_id,
+      d.hk_device_h AS d_id
+  ) AS md
+  JOIN member_master AS mm
+    ON md.m_id = mm.m_id
+),
+valid_orders AS (
+  SELECT
+    order_id,
+    master_m_id,
+    member_rank,
+    order_date
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)<-[:link_order_device_to_hub_order]-(lod:link_order_device)-[:link_order_device_to_hub_device]->(d:hub_device)
+    WHERE so.ledts IS NULL
+      AND so.order_status = 'completed'
+      AND so.order_date >= DATE '2020-11-01'
+      AND so.order_date <= DATE '2021-01-31'
+    RETURN
+      o.hk_order_h AS order_id,
+      d.hk_device_h AS d_id,
+      so.order_date AS order_date
+  ) AS o
+  JOIN member_devices AS md
+    ON o.d_id = md.d_id
+),
+ordering_persons AS (
+  SELECT DISTINCT
+    master_m_id,
+    member_rank
+  FROM valid_orders
+),
+distinct_orders AS (
+  SELECT DISTINCT
+    order_id,
+    master_m_id,
+    member_rank
+  FROM valid_orders
+),
+order_lines AS (
+  SELECT
+    d_ord.master_m_id,
+    d_ord.order_id,
+    sol.line_amount
+  FROM distinct_orders AS d_ord
+  JOIN GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (sol:sat_order_line_history)-[:sat_order_line_history_to_link_order_product]->(lop:link_order_product)-[:link_order_product_to_hub_order]->(o:hub_order)
+    WHERE sol.ledts IS NULL
+    RETURN
+      o.hk_order_h AS order_id,
+      sol.line_amount AS line_amount
+  ) AS sol
+    ON d_ord.order_id = sol.order_id
+),
+order_refunds AS (
+  SELECT
+    d_ord.master_m_id,
+    d_ord.order_id,
+    ret.refund_amount
+  FROM distinct_orders AS d_ord
+  JOIN GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (ret:nh_link_return)-[:nh_link_return_to_link_order_product]->(lop:link_order_product)-[:link_order_product_to_hub_order]->(o:hub_order)
+    RETURN
+      o.hk_order_h AS order_id,
+      ret.refund_amount AS refund_amount
+  ) AS ret
+    ON d_ord.order_id = ret.order_id
+),
+person_sessions AS (
+  SELECT
+    op.master_m_id,
+    COUNT(DISTINCT s.s_id) AS sessions
+  FROM ordering_persons AS op
+  JOIN member_devices AS md
+    ON op.master_m_id = md.master_m_id
+  JOIN GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (d:hub_device)<-[:link_device_session_to_hub_device]-(lds:link_device_session)-[:link_device_session_to_hub_session]->(s:hub_session)
+    RETURN
+      d.hk_device_h AS d_id,
+      s.hk_session_h AS s_id
+  ) AS s
+    ON md.d_id = s.d_id
+  GROUP BY op.master_m_id
+),
+person_summary AS (
+  SELECT
+    op.master_m_id,
+    op.member_rank,
+    COUNT(DISTINCT d_ord.order_id) AS orders,
+    COALESCE(SUM(ol.line_amount), 0) AS gross_sales,
+    COALESCE(SUM(r.refund_amount), 0) AS refund_amount,
+    COALESCE(MAX(ps.sessions), 0) AS sessions
+  FROM ordering_persons AS op
+  LEFT JOIN distinct_orders AS d_ord
+    ON op.master_m_id = d_ord.master_m_id
+  LEFT JOIN order_lines AS ol
+    ON d_ord.order_id = ol.order_id
+  LEFT JOIN order_refunds AS r
+    ON d_ord.order_id = r.order_id
+  LEFT JOIN person_sessions AS ps
+    ON op.master_m_id = ps.master_m_id
+  GROUP BY op.master_m_id, op.member_rank
+)
+SELECT
+  member_rank,
+  COUNT(DISTINCT master_m_id) AS persons,
+  SUM(orders) AS orders,
+  SUM(gross_sales) AS gross_sales,
+  SUM(refund_amount) AS refund_amount,
+  ROUND(SAFE_DIVIDE(CAST(SUM(refund_amount) AS BIGNUMERIC), CAST(SUM(gross_sales) AS BIGNUMERIC)), 4) AS refund_rate,
+  SUM(sessions) AS sessions,
+  ROUND(SAFE_DIVIDE(CAST(SUM(sessions) AS NUMERIC), COUNT(DISTINCT master_m_id)), 4) AS sessions_per_person
+FROM person_summary
+GROUP BY member_rank
+ORDER BY
+  CASE member_rank
+    WHEN 'platinum' THEN 1
+    WHEN 'gold' THEN 2
+    WHEN 'silver' THEN 3
+    WHEN 'bronze' THEN 4
+    ELSE 5
+  END;",271ae271ff4c4363fe7594911fbb24338fc9c0c44f84d02df2ae0ec0fef47964,False,(bronze) refund_amount: 答え 1923 / 正解 644.3; (bronze) refund_rate: 答え 0.0452 / 正解 0.0152; (platinum) refund_amount: 答え 229.4 / 正解 136.7; (platinum) refund_rate: 答え 0.0569 / 正解 0.0339; (silver) refund_amount: 答え 1510.1 / 正解 659.3 ...,,151,,,"ParseError: Expecting ). Line 8, Col: 9.",57981129,209715200,5369,00d45104-5fe5-4173-bc17-8e124b5230ce,4,b31a41fffa92f417b1b524e24f291b6afff17490c7b1ca3b41a445fd68d8976d,1,out/263a5fa8f4ca/C2/X2/kc_import_3.json,False,
+C2/X3/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:12:17.367485+00:00,C2,X3,1,kc_import,gemini,"WITH valid_orders AS
+  (SELECT DISTINCT sat_order_history_hk_order_h AS hk_order_h
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""sat_order_history"")
+   WHERE sat_order_history_ledts IS NULL
+     AND sat_order_history_order_status = 'completed'
+     AND sat_order_history_order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     returned_lines AS
+  (SELECT DISTINCT nh_link_return_hk_order_product_l AS hk_order_product_l
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""nh_link_return"")),
+     order_products AS
+  (SELECT lop.link_order_product_hk_order_h AS hk_order_h,
+          lop.hub_product_product_id AS product_id,
+          MAX(CASE
+                  WHEN rl.hk_order_product_l IS NOT NULL THEN 1
+                  ELSE 0
+              END) AS has_return
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""link_order_product"") AS lop
+   INNER JOIN valid_orders AS vo ON lop.link_order_product_hk_order_h = vo.hk_order_h
+   LEFT JOIN returned_lines AS rl ON lop.link_order_product_hk_order_product_l = rl.hk_order_product_l
+   GROUP BY lop.link_order_product_hk_order_h,
+            lop.hub_product_product_id),
+     pairs AS
+  (SELECT a.product_id AS product_a,
+          b.product_id AS product_b,
+          COUNT(*) AS orders,
+          ROUND(SAFE_DIVIDE(SUM(GREATEST(a.has_return, b.has_return)), COUNT(*)), 4) AS return_order_rate
+   FROM order_products AS a
+   INNER JOIN order_products AS b ON a.hk_order_h = b.hk_order_h
+   AND a.product_id < b.product_id
+   GROUP BY a.product_id,
+            b.product_id)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+                         product_a,
+                         product_b,
+                         orders,
+                         return_order_rate
+FROM pairs
+ORDER BY rank_no ASC
+LIMIT 5",630ad86afd242e3e7a6ab69d8e8951bad4c8a44af735415a7d464a1ec01bf71d,True,ok,,40,3,4,,1780179,104857600,3636,ae2e705a-0823-46e3-be1e-2a9c92706202,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C2/X3/kc_import_1.json,False,
+C2/X3/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:12:50.341752+00:00,C2,X3,2,kc_import,gemini,"WITH order_details AS (
+  SELECT
+    gt.order_id,
+    gt.order_date,
+    gt.product_id,
+    gt.return_id
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph_orders`
+    MATCH (s:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+          <-[:link_order_product_to_hub_order]-(lop:link_order_product)
+          -[:link_order_product_to_hub_product]->(p:hub_product)
+    OPTIONAL MATCH (r:nh_link_return)-[:nh_link_return_to_link_order_product]->(lop)
+    WHERE s.ledts IS NULL
+      AND s.order_status = 'completed'
+      AND s.order_date >= DATE '2020-11-01'
+      AND s.order_date <= DATE '2021-01-31'
+    RETURN
+      o.order_id AS order_id,
+      s.order_date AS order_date,
+      p.product_id AS product_id,
+      r.return_id AS return_id
+  ) AS gt
+),
+order_items AS (
+  SELECT
+    order_id,
+    product_id,
+    LOGICAL_OR(return_id IS NOT NULL) AS is_returned
+  FROM order_details
+  GROUP BY order_id, product_id
+),
+product_pairs AS (
+  SELECT
+    a.order_id,
+    a.product_id AS product_a,
+    b.product_id AS product_b,
+    (a.is_returned OR b.is_returned) AS has_return
+  FROM order_items AS a
+  INNER JOIN order_items AS b
+    ON a.order_id = b.order_id
+   AND a.product_id < b.product_id
+),
+pair_summary AS (
+  SELECT
+    product_a,
+    product_b,
+    COUNT(DISTINCT order_id) AS orders,
+    ROUND(COUNTIF(has_return) / COUNT(DISTINCT order_id), 4) AS return_order_rate
+  FROM product_pairs
+  GROUP BY product_a, product_b
+)
+SELECT
+  ROW_NUMBER() OVER (ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+  product_a,
+  product_b,
+  orders,
+  return_order_rate
+FROM pair_summary
+ORDER BY rank_no
+LIMIT 5;",f56f39388385950c37973fa5f29a255ec891fda06a83589f92c3f87be2e765be,True,ok,,60,,,"ParseError: Expecting ). Line 9, Col: 9.",1996592,104857600,7470,aea8d035-3ce4-4435-bde8-da74d9616d5f,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C2/X3/kc_import_2.json,False,
+C2/X3/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:13:23.490205+00:00,C2,X3,3,kc_import,gemini,"WITH valid_orders AS (
+  SELECT
+    soh.hk_order_h,
+    soh.order_date
+  FROM
+    `dbt-gcp-enhance.c2_graph.c2_sat_order_history` AS soh
+  WHERE
+    soh.ledts IS NULL
+    AND soh.order_status = 'completed'
+    AND soh.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+),
+order_products AS (
+  SELECT DISTINCT
+    vo.hk_order_h,
+    p.product_id,
+    p.hk_product_h
+  FROM
+    valid_orders AS vo
+  JOIN
+    `dbt-gcp-enhance.c2_graph.c2_sat_order_history` AS soh
+    ON vo.hk_order_h = soh.hk_order_h AND soh.ledts IS NULL
+  JOIN
+    `dbt-gcp-enhance.c2_graph.c2_sat_order_line_history` AS solh
+    ON solh.ledts IS NULL AND solh.quantity > 0
+  JOIN
+    GRAPH_TABLE (
+      `dbt-gcp-enhance.c2_graph.c2_graph`
+      MATCH (o:hub_order)<-[:link_order_product_to_hub_order]-(lop:link_order_product)-[:link_order_product_to_hub_product]->(p:hub_product)
+      RETURN o.hk_order_h AS hk_order_h, lop.hk_order_product_l AS hk_order_product_l, p.product_id AS product_id, p.hk_product_h AS hk_product_h
+    ) AS p
+    ON vo.hk_order_h = p.hk_order_h AND solh.hk_order_product_l = p.hk_order_product_l
+),
+order_returns AS (
+  SELECT DISTINCT
+    r.hk_order_h,
+    r.hk_product_h
+  FROM
+    GRAPH_TABLE (
+      `dbt-gcp-enhance.c2_graph.c2_graph`
+      MATCH (r:nh_link_return)
+      RETURN r.hk_order_h AS hk_order_h, r.hk_product_h AS hk_product_h
+    ) AS r
+),
+product_pairs AS (
+  SELECT
+    op1.hk_order_h,
+    op1.product_id AS product_a,
+    op2.product_id AS product_b,
+    CASE
+      WHEN r1.hk_product_h IS NOT NULL OR r2.hk_product_h IS NOT NULL THEN 1
+      ELSE 0
+    END AS has_return
+  FROM
+    order_products AS op1
+  JOIN
+    order_products AS op2
+    ON op1.hk_order_h = op2.hk_order_h
+    AND op1.product_id < op2.product_id
+  LEFT JOIN
+    order_returns AS r1
+    ON op1.hk_order_h = r1.hk_order_h AND op1.hk_product_h = r1.hk_product_h
+  LEFT JOIN
+    order_returns AS r2
+    ON op2.hk_order_h = r2.hk_order_h AND op2.hk_product_h = r2.hk_product_h
+),
+aggregated_pairs AS (
+  SELECT
+    product_a,
+    product_b,
+    COUNT(DISTINCT hk_order_h) AS orders,
+    ROUND(SAFE_DIVIDE(SUM(has_return), COUNT(DISTINCT hk_order_h)), 4) AS return_order_rate
+  FROM
+    product_pairs
+  GROUP BY
+    product_a,
+    product_b
+)
+SELECT
+  ROW_NUMBER() OVER(ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+  product_a,
+  product_b,
+  orders,
+  return_order_rate
+FROM
+  aggregated_pairs
+ORDER BY
+  rank_no
+LIMIT 5;",c7ef86ce5b680280c91990dff94db12cad2b4ec385a822d2694d34b1063f0eb6,True,ok,,88,,,"ParseError: Expecting ). Line 28, Col: 11.",2502507,209715200,14314,f979ecfd-c828-42f8-a2ba-1afc35c041f2,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C2/X3/kc_import_3.json,False,
+C2/X4/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:14:00.949589+00:00,C2,X4,1,kc_import,gemini,"WITH valid_orders AS
+  (SELECT DISTINCT hub_order_hk_order_h AS hk_order_h
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""sat_order_history"")
+   WHERE sat_order_history_ledts IS NULL
+     AND LOWER(sat_order_history_order_status) = 'completed'
+     AND sat_order_history_order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     order_lines AS
+  (SELECT l.hub_order_hk_order_h AS hk_order_h,
+          l.hub_product_product_id AS product_id,
+          l.sat_order_line_history_line_amount AS line_amount
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""sat_order_line_history"") AS l
+   INNER JOIN valid_orders AS o ON l.hub_order_hk_order_h = o.hk_order_h
+   WHERE l.sat_order_line_history_ledts IS NULL ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS sales_amount
+   FROM order_lines
+   GROUP BY product_id),
+     seed_product AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY sales_amount DESC, product_id ASC
+   LIMIT 1),
+     hop1_products AS
+  (SELECT DISTINCT ol2.product_id
+   FROM order_lines AS ol1
+   INNER JOIN seed_product AS s ON ol1.product_id = s.seed_product_id
+   INNER JOIN order_lines AS ol2 ON ol1.hk_order_h = ol2.hk_order_h
+   WHERE ol2.product_id != s.seed_product_id ),
+     hop2_products AS
+  (SELECT DISTINCT ol2.product_id
+   FROM order_lines AS ol1
+   INNER JOIN hop1_products AS h1 ON ol1.product_id = h1.product_id
+   INNER JOIN order_lines AS ol2 ON ol1.hk_order_h = ol2.hk_order_h
+   CROSS JOIN seed_product AS s
+   WHERE ol2.product_id != s.seed_product_id
+     AND ol2.product_id NOT IN
+       (SELECT product_id
+        FROM hop1_products) )
+SELECT s.seed_product_id,
+       1 AS hop,
+       COUNT(DISTINCT h1.product_id) AS products,
+       SUM(ps.sales_amount) AS sales_amount
+FROM seed_product AS s
+CROSS JOIN hop1_products AS h1
+INNER JOIN product_sales AS ps ON h1.product_id = ps.product_id
+GROUP BY s.seed_product_id
+UNION ALL
+SELECT s.seed_product_id,
+       2 AS hop,
+       COUNT(DISTINCT h2.product_id) AS products,
+       SUM(ps.sales_amount) AS sales_amount
+FROM seed_product AS s
+CROSS JOIN hop2_products AS h2
+INNER JOIN product_sales AS ps ON h2.product_id = ps.product_id
+GROUP BY s.seed_product_id
+ORDER BY hop ASC",496378484d2001c433b4d2c63caca442272f4335c7ce389fcb198741c03842b1,True,ok,,57,10,6,,2733281,104857600,2543,0b7af5e8-1550-40bb-87dd-3eb2964947a4,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C2/X4/kc_import_1.json,False,
+C2/X4/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:14:34.487944+00:00,C2,X4,2,kc_import,gemini,"WITH valid_orders AS
+  (SELECT hk_order_h
+   FROM `dbt-gcp-enhance.c2_graph.c2_sat_order_history`
+   WHERE ledts IS NULL
+     AND order_status = 'completed'
+     AND order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     order_lines AS
+  (SELECT g.hub_order_hk_order_h AS hk_order_h,
+          g.hub_product_product_id AS product_id,
+          g.sat_order_line_history_line_amount AS line_amount
+   FROM GRAPH_EXPAND(""dbt-gcp-enhance.c2_graph.c2_graph_orders"", start_node => ""sat_order_line_history"") AS g
+   INNER JOIN valid_orders AS vo ON g.hub_order_hk_order_h = vo.hk_order_h
+   WHERE g.sat_order_line_history_ledts IS NULL ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS total_sales
+   FROM order_lines
+   GROUP BY product_id),
+     seed AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY total_sales DESC, product_id ASC
+   LIMIT 1),
+     order_product_pairs AS
+  (SELECT DISTINCT hk_order_h,
+                   product_id
+   FROM order_lines),
+     hop1_products AS
+  (SELECT DISTINCT p2.product_id
+   FROM seed s
+   INNER JOIN order_product_pairs p1 ON s.seed_product_id = p1.product_id
+   INNER JOIN order_product_pairs p2 ON p1.hk_order_h = p2.hk_order_h
+   WHERE p2.product_id != s.seed_product_id ),
+     hop2_products AS
+  (SELECT DISTINCT p3.product_id
+   FROM hop1_products h1
+   INNER JOIN order_product_pairs p2 ON h1.product_id = p2.product_id
+   INNER JOIN order_product_pairs p3 ON p2.hk_order_h = p3.hk_order_h
+   CROSS JOIN seed s
+   WHERE p3.product_id != s.seed_product_id
+     AND p3.product_id NOT IN
+       (SELECT product_id
+        FROM hop1_products) ),
+     hop1_agg AS
+  (SELECT 1 AS hop,
+          COUNT(DISTINCT h1.product_id) AS products,
+          COALESCE(SUM(ps.total_sales), 0) AS sales_amount
+   FROM hop1_products h1
+   LEFT JOIN product_sales ps ON h1.product_id = ps.product_id),
+     hop2_agg AS
+  (SELECT 2 AS hop,
+          COUNT(DISTINCT h2.product_id) AS products,
+          COALESCE(SUM(ps.total_sales), 0) AS sales_amount
+   FROM hop2_products h2
+   LEFT JOIN product_sales ps ON h2.product_id = ps.product_id)
+SELECT s.seed_product_id,
+       h.hop,
+       h.products,
+       h.sales_amount
+FROM seed s
+CROSS JOIN
+  (SELECT *
+   FROM hop1_agg
+   UNION ALL SELECT *
+   FROM hop2_agg) h
+ORDER BY hop ASC;",92f0de3711fed886af330b1ef1031a295606051e95e0f56f2438090f328f07b4,True,ok,,66,9,9,,2733281,104857600,2762,f76227fe-251f-4d11-8b83-e5c04b8f1c80,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C2/X4/kc_import_2.json,False,
+C2/X4/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:15:06.743542+00:00,C2,X4,3,kc_import,gemini,"WITH order_lines AS (
+  SELECT
+    soh.hk_order_h,
+    solh.hk_order_product_l,
+    solh.line_amount,
+    soh.order_date
+  FROM `dbt-gcp-enhance.c2_graph.c2_sat_order_history` AS soh
+  INNER JOIN `dbt-gcp-enhance.c2_graph.c2_sat_order_line_history` AS solh
+    ON soh.ldts IS NOT NULL AND solh.ldts IS NOT NULL
+  WHERE soh.ledts IS NULL
+    AND solh.ledts IS NULL
+    AND soh.order_status = 'completed'
+    AND soh.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+),
+graph_order_lines AS (
+  SELECT
+    order_id,
+    hk_order_h,
+    product_id,
+    hk_product_h,
+    hk_order_product_l,
+    line_amount,
+    order_date
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (o:hub_order)<-[:link_order_product_to_hub_order]-(lop:link_order_product)-[:link_order_product_to_hub_product]->(p:hub_product),
+          (soh:sat_order_history)-[:sat_order_history_to_hub_order]->(o),
+          (solh:sat_order_line_history)-[:sat_order_line_history_to_link_order_product]->(lop)
+    WHERE soh.ledts IS NULL
+      AND solh.ledts IS NULL
+      AND soh.order_status = 'completed'
+      AND soh.order_date >= DATE '2020-11-01'
+      AND soh.order_date <= DATE '2021-01-31'
+    RETURN
+      o.order_id AS order_id,
+      o.hk_order_h AS hk_order_h,
+      p.product_id AS product_id,
+      p.hk_product_h AS hk_product_h,
+      lop.hk_order_product_l AS hk_order_product_l,
+      solh.line_amount AS line_amount,
+      soh.order_date AS order_date
+  )
+),
+product_period_sales AS (
+  SELECT
+    product_id,
+    hk_product_h,
+    SUM(line_amount) AS total_sales
+  FROM graph_order_lines
+  GROUP BY product_id, hk_product_h
+),
+seed AS (
+  SELECT
+    product_id AS seed_product_id,
+    hk_product_h AS seed_hk_product_h
+  FROM product_period_sales
+  ORDER BY total_sales DESC, product_id ASC
+  LIMIT 1
+),
+order_products AS (
+  SELECT DISTINCT
+    order_id,
+    product_id,
+    hk_product_h
+  FROM graph_order_lines
+),
+hop1_products AS (
+  SELECT DISTINCT
+    op2.product_id,
+    op2.hk_product_h
+  FROM seed AS s
+  INNER JOIN order_products AS op1
+    ON s.seed_hk_product_h = op1.hk_product_h
+  INNER JOIN order_products AS op2
+    ON op1.order_id = op2.order_id
+  WHERE op2.hk_product_h != s.seed_hk_product_h
+),
+hop2_products AS (
+  SELECT DISTINCT
+    op4.product_id,
+    op4.hk_product_h
+  FROM hop1_products AS h1
+  INNER JOIN order_products AS op3
+    ON h1.hk_product_h = op3.hk_product_h
+  INNER JOIN order_products AS op4
+    ON op3.order_id = op4.order_id
+  CROSS JOIN seed AS s
+  WHERE op4.hk_product_h != s.seed_hk_product_h
+    AND op4.hk_product_h NOT IN (SELECT hk_product_h FROM hop1_products)
+),
+hop1_summary AS (
+  SELECT
+    s.seed_product_id,
+    1 AS hop,
+    COUNT(DISTINCT h1.product_id) AS products,
+    COALESCE(SUM(pps.total_sales), 0) AS sales_amount
+  FROM seed AS s
+  LEFT JOIN hop1_products AS h1 ON TRUE
+  LEFT JOIN product_period_sales AS pps ON h1.product_id = pps.product_id
+  GROUP BY s.seed_product_id
+),
+hop2_summary AS (
+  SELECT
+    s.seed_product_id,
+    2 AS hop,
+    COUNT(DISTINCT h2.product_id) AS products,
+    COALESCE(SUM(pps.total_sales), 0) AS sales_amount
+  FROM seed AS s
+  LEFT JOIN hop2_products AS h2 ON TRUE
+  LEFT JOIN product_period_sales AS pps ON h2.product_id = pps.product_id
+  GROUP BY s.seed_product_id
+)
+SELECT * FROM hop1_summary
+UNION ALL
+SELECT * FROM hop2_summary
+ORDER BY hop ASC;",0e2af5be27eb54cd0a3b06f6b8b16042fa4a3c2a251f14ca2ede899d10d32e66,True,ok,,116,,,"ParseError: Expecting ). Line 26, Col: 9.",2771180,209715200,5887,85660521-eb59-44bb-b95c-d295928dcfe4,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C2/X4/kc_import_3.json,False,
+C2/X5/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:15:58.080246+00:00,C2,X5,1,kc_import,gemini,"WITH
+person_master AS (
+  SELECT DISTINCT
+    master_member_hk,
+    member_rank
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (master:hub_member)<-[:sat_member_history_to_hub_member]-(sat:sat_member_history)
+    WHERE sat.ledts IS NULL
+    RETURN master.hk_member_h AS master_member_hk, sat.member_rank AS member_rank
+  )
+),
+person_devices AS (
+  SELECT DISTINCT
+    master_member_hk,
+    device_hk
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (master:hub_member)<-[:sal_member_to_master_hub_member]-(sal:sal_member)
+          -[:sal_member_to_hub_member]->(m:hub_member)
+          <-[:link_member_device_to_hub_member]-(lmd:link_member_device)
+          -[:link_member_device_to_hub_device]->(d:hub_device)
+    RETURN master.hk_member_h AS master_member_hk, d.hk_device_h AS device_hk
+  )
+),
+person_orders AS (
+  SELECT
+    pd.master_member_hk,
+    o.order_id,
+    o.ordered_at,
+    o.order_date
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (d:hub_device)<-[:link_order_device_to_hub_device]-(lod:link_order_device)
+          -[:link_order_device_to_hub_order]->(o:hub_order)
+          <-[:sat_order_history_to_hub_order]-(so:sat_order_history)
+    WHERE so.ledts IS NULL AND so.order_status = 'completed'
+      AND so.order_date >= DATE '2020-11-01' AND so.order_date <= DATE '2021-01-31'
+    RETURN d.hk_device_h AS device_hk, o.order_id AS order_id, so.ordered_at AS ordered_at, so.order_date AS order_date
+  ) AS o
+  INNER JOIN person_devices AS pd ON o.device_hk = pd.device_hk
+),
+ranked_orders AS (
+  SELECT
+    master_member_hk,
+    order_id,
+    ordered_at,
+    ROW_NUMBER() OVER(PARTITION BY master_member_hk ORDER BY ordered_at ASC, order_id ASC) AS order_seq
+  FROM (
+    SELECT DISTINCT master_member_hk, order_id, ordered_at FROM person_orders
+  )
+),
+target_persons AS (
+  SELECT
+    o1.master_member_hk,
+    pm.member_rank,
+    o1.ordered_at AS order_1_at,
+    o2.ordered_at AS order_2_at
+  FROM ranked_orders AS o1
+  INNER JOIN ranked_orders AS o2
+    ON o1.master_member_hk = o2.master_member_hk AND o1.order_seq = 1 AND o2.order_seq = 2
+  INNER JOIN person_master AS pm
+    ON o1.master_member_hk = pm.master_member_hk
+),
+all_sessions AS (
+  SELECT DISTINCT
+    device_hk,
+    session_hk,
+    session_start_at
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (d:hub_device)<-[:link_device_session_to_hub_device]-(lds:link_device_session)
+          -[:link_device_session_to_hub_session]->(s:hub_session)
+          <-[:session_attributes_to_hub_session]-(sa:session_attributes)
+    RETURN d.hk_device_h AS device_hk, s.hk_session_h AS session_hk, sa.session_start_at AS session_start_at
+  )
+),
+person_sessions_between AS (
+  SELECT
+    tp.master_member_hk,
+    tp.member_rank,
+    COUNT(DISTINCT s.session_hk) AS sessions_count
+  FROM target_persons AS tp
+  INNER JOIN person_devices AS pd ON tp.master_member_hk = pd.master_member_hk
+  LEFT JOIN all_sessions AS s
+    ON pd.device_hk = s.device_hk
+    AND s.session_start_at > tp.order_1_at
+    AND s.session_start_at <= tp.order_2_at
+  GROUP BY tp.master_member_hk, tp.member_rank
+)
+SELECT
+  member_rank,
+  COUNT(master_member_hk) AS persons,
+  SUM(sessions_count) AS sessions,
+  ROUND(SAFE_DIVIDE(SUM(sessions_count), COUNT(master_member_hk)), 4) AS avg_sessions_between
+FROM person_sessions_between
+GROUP BY member_rank
+ORDER BY
+  CASE member_rank
+    WHEN 'bronze' THEN 1
+    WHEN 'silver' THEN 2
+    WHEN 'gold' THEN 3
+    WHEN 'platinum' THEN 4
+    ELSE 5
+  END;",91f8a5c92bd76ba69af863aaa9c457f9e51cd67aa898184c87800c780098e662,True,ok,,105,,,"ParseError: Expecting ). Line 8, Col: 9.",236685332,236978176,50029,84fe2690-737e-4b6e-8665-364eaac2d2d6,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,out/263a5fa8f4ca/C2/X5/kc_import_1.json,False,
+C2/X5/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:16:38.899604+00:00,C2,X5,2,kc_import,gemini,"WITH
+  member_orders AS (
+    SELECT DISTINCT
+      master_member_id,
+      member_rank,
+      order_id,
+      ordered_at
+    FROM
+      GRAPH_TABLE(
+        `dbt-gcp-enhance.c2_graph.c2_graph`
+        MATCH (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+              <-[:link_order_device_to_hub_order]-(:link_order_device)
+              -[:link_order_device_to_hub_device]->(d:hub_device)
+              <-[:link_member_device_to_hub_device]-(:link_member_device)
+              -[:link_member_device_to_hub_member]->(m:hub_member)
+              <-[:sal_member_to_hub_member]-(:sal_member)
+              -[:sal_member_to_master_hub_member]->(mm:hub_member)
+              <-[:sat_member_history_to_hub_member]-(sm:sat_member_history)
+        WHERE so.ledts IS NULL
+          AND so.order_status = 'completed'
+          AND so.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+          AND sm.ledts IS NULL
+        RETURN
+          mm.hk_member_h AS master_member_id,
+          sm.member_rank AS member_rank,
+          o.order_id AS order_id,
+          so.ordered_at AS ordered_at
+      )
+  ),
+  ranked_orders AS (
+    SELECT
+      master_member_id,
+      member_rank,
+      ordered_at,
+      ROW_NUMBER() OVER (PARTITION BY master_member_id ORDER BY ordered_at ASC, order_id ASC) AS rn,
+      COUNT(*) OVER (PARTITION BY master_member_id) AS order_cnt
+    FROM member_orders
+  ),
+  qualified_members AS (
+    SELECT
+      master_member_id,
+      MAX(member_rank) AS member_rank,
+      MAX(CASE WHEN rn = 1 THEN ordered_at END) AS first_ordered_at,
+      MAX(CASE WHEN rn = 2 THEN ordered_at END) AS second_ordered_at
+    FROM ranked_orders
+    WHERE order_cnt >= 2 AND rn <= 2
+    GROUP BY master_member_id
+  ),
+  member_sessions AS (
+    SELECT DISTINCT
+      master_member_id,
+      hk_session_h,
+      session_start_at
+    FROM
+      GRAPH_TABLE(
+        `dbt-gcp-enhance.c2_graph.c2_graph`
+        MATCH (mm:hub_member)<-[:sal_member_to_master_hub_member]-(:sal_member)
+              -[:sal_member_to_hub_member]->(m:hub_member)
+              <-[:link_member_device_to_hub_member]-(:link_member_device)
+              -[:link_member_device_to_hub_device]->(d:hub_device)
+              <-[:link_device_session_to_hub_device]-(:link_device_session)
+              -[:link_device_session_to_hub_session]->(s:hub_session)
+              <-[:session_attributes_to_hub_session]-(sa:session_attributes)
+        RETURN
+          mm.hk_member_h AS master_member_id,
+          s.hk_session_h AS hk_session_h,
+          sa.session_start_at AS session_start_at
+      )
+  )
+SELECT
+  q.member_rank,
+  COUNT(DISTINCT q.master_member_id) AS persons,
+  COUNT(ms.hk_session_h) AS sessions,
+  ROUND(SAFE_DIVIDE(COUNT(ms.hk_session_h), COUNT(DISTINCT q.master_member_id)), 4) AS avg_sessions_between
+FROM qualified_members AS q
+LEFT JOIN member_sessions AS ms
+  ON q.master_member_id = ms.master_member_id
+  AND ms.session_start_at > q.first_ordered_at
+  AND ms.session_start_at < q.second_ordered_at
+GROUP BY q.member_rank
+ORDER BY q.member_rank",2bd57724857973eba2f3f8a5d6ce767cb69162f1a5584ba99f49eed0afb3b21b,True,ok,,81,,,"ParseError: Expecting ). Line 11, Col: 13.",234815638,234881024,40757,ca2e0a3e-893f-4e99-85b0-e8e373625a94,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,out/263a5fa8f4ca/C2/X5/kc_import_2.json,False,
+C2/X5/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:17:17.931763+00:00,C2,X5,3,kc_import,gemini,"WITH person_orders_raw AS (
+  SELECT DISTINCT
+    master_hk_member_h,
+    member_rank,
+    hk_order_h,
+    ordered_at
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (so:sat_order_history)-[:sat_order_history_to_hub_order]->(o:hub_order)
+          <-[:link_order_device_to_hub_order]-(:link_order_device)
+          -[:link_order_device_to_hub_device]->(d:hub_device)
+          <-[:link_member_device_to_hub_device]-(:link_member_device)
+          -[:link_member_device_to_hub_member]->(m:hub_member)
+          <-[:sal_member_to_hub_member]-(:sal_member)
+          -[:sal_member_to_master_hub_member]->(mm:hub_member)
+          <-[:sat_member_history_to_hub_member]-(sm:sat_member_history)
+    WHERE so.ledts IS NULL
+      AND so.order_status = 'completed'
+      AND so.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+      AND sm.ledts IS NULL
+    RETURN
+      mm.hk_member_h AS master_hk_member_h,
+      sm.member_rank AS member_rank,
+      o.hk_order_h AS hk_order_h,
+      so.ordered_at AS ordered_at
+  )
+),
+ranked_orders AS (
+  SELECT
+    master_hk_member_h,
+    member_rank,
+    ordered_at,
+    ROW_NUMBER() OVER (PARTITION BY master_hk_member_h ORDER BY ordered_at ASC, hk_order_h ASC) AS rn,
+    COUNT(*) OVER (PARTITION BY master_hk_member_h) AS order_cnt
+  FROM person_orders_raw
+),
+target_persons AS (
+  SELECT
+    master_hk_member_h,
+    MAX(member_rank) AS member_rank,
+    MAX(CASE WHEN rn = 1 THEN ordered_at END) AS first_ordered_at,
+    MAX(CASE WHEN rn = 2 THEN ordered_at END) AS second_ordered_at
+  FROM ranked_orders
+  WHERE order_cnt >= 2 AND rn <= 2
+  GROUP BY master_hk_member_h
+),
+person_sessions AS (
+  SELECT DISTINCT
+    master_hk_member_h,
+    hk_session_h,
+    session_start_at
+  FROM GRAPH_TABLE(
+    `dbt-gcp-enhance.c2_graph.c2_graph`
+    MATCH (mm:hub_member)
+          <-[:sal_member_to_master_hub_member]-(:sal_member)
+          -[:sal_member_to_hub_member]->(m:hub_member)
+          <-[:link_member_device_to_hub_member]-(:link_member_device)
+          -[:link_member_device_to_hub_device]->(d:hub_device)
+          <-[:link_device_session_to_hub_device]-(:link_device_session)
+          -[:link_device_session_to_hub_session]->(s:hub_session)
+          <-[:session_attributes_to_hub_session]-(sa:session_attributes)
+    RETURN
+      mm.hk_member_h AS master_hk_member_h,
+      s.hk_session_h AS hk_session_h,
+      sa.session_start_at AS session_start_at
+  )
+)
+SELECT
+  tp.member_rank,
+  COUNT(DISTINCT tp.master_hk_member_h) AS persons,
+  COUNT(ps.hk_session_h) AS sessions,
+  ROUND(SAFE_DIVIDE(COUNT(ps.hk_session_h), COUNT(DISTINCT tp.master_hk_member_h)), 4) AS avg_sessions_between
+FROM target_persons AS tp
+LEFT JOIN person_sessions AS ps
+  ON tp.master_hk_member_h = ps.master_hk_member_h
+  AND ps.session_start_at > tp.first_ordered_at
+  AND ps.session_start_at <= tp.second_ordered_at
+GROUP BY tp.member_rank
+ORDER BY tp.member_rank",5aad27d9e1bcfb875d71630097f2163674cb321be2d0c88fc0b5af07d78fbdbb,True,ok,,79,,,"ParseError: Expecting ). Line 9, Col: 9.",234777739,234881024,39887,8731cd2f-ae7a-494a-848b-5ff947a7c7ad,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,out/263a5fa8f4ca/C2/X5/kc_import_3.json,False,
+C4/X1/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:17:55.230939+00:00,C4,X1,1,kc_import,gemini,"WITH target_order_lines AS
+  (SELECT ol.order_line_id,
+          ol.order_id,
+          ol.product_id,
+          p.category,
+          ol.user_pseudo_id AS order_device,
+          ol.person_key,
+          ol.order_date,
+          ol.line_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_order_lines` AS ol
+   JOIN `dbt-gcp-enhance.c4_mart.dim_product` AS p ON ol.product_id = p.product_id
+   WHERE ol.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND NOT ol.is_cancelled
+     AND ol.person_key IS NOT NULL ),
+     views_by_person AS
+  (SELECT DISTINCT s.person_key,
+                   p.category,
+                   v.user_pseudo_id AS view_device
+   FROM `dbt-gcp-enhance.c4_mart.fct_item_views` AS v
+   JOIN `dbt-gcp-enhance.c4_mart.fct_sessions` AS s ON v.session_key = s.session_key
+   JOIN `dbt-gcp-enhance.c4_mart.dim_product` AS p ON v.product_id = p.product_id
+   WHERE v.view_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND s.person_key IS NOT NULL ),
+     matched_lines AS
+  (SELECT ol.order_line_id,
+          ol.person_key,
+          ol.category,
+          ol.line_amount
+   FROM target_order_lines AS ol
+   WHERE EXISTS
+       (SELECT 1
+        FROM views_by_person AS vp
+        WHERE vp.person_key = ol.person_key
+          AND vp.category = ol.category
+          AND vp.view_device != ol.order_device ) )
+SELECT category,
+       COUNT(DISTINCT person_key) AS persons,
+       COUNT(DISTINCT order_line_id) AS lines,
+       SUM(line_amount) AS sales_amount
+FROM matched_lines
+GROUP BY category
+ORDER BY sales_amount DESC",30ce3b9e817251d3d0bddd72b2170375fd4e2abeaae387beb4dfb1243f832642,True,ok,,42,3,3,,220798121,221249536,1481,a7895f03-4083-4970-a883-003a1bb76aa7,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C4/X1/kc_import_1.json,False,
+C4/X1/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:18:19.549980+00:00,C4,X1,2,kc_import,gemini,"SELECT p_ord.category AS category,
+       COUNT(DISTINCT ol.person_key) AS persons,
+       COUNT(ol.order_line_id) AS lines,
+       SUM(ol.line_amount) AS sales_amount
+FROM `dbt-gcp-enhance.c4_mart.fct_order_lines` AS ol
+INNER JOIN `dbt-gcp-enhance.c4_mart.dim_product` AS p_ord ON ol.product_id = p_ord.product_id
+WHERE ol.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+  AND ol.is_cancelled = FALSE
+  AND ol.person_key IS NOT NULL
+  AND EXISTS
+    (SELECT 1
+     FROM `dbt-gcp-enhance.c4_mart.fct_item_views` AS iv
+     INNER JOIN `dbt-gcp-enhance.c4_mart.fct_sessions` AS s ON iv.session_key = s.session_key
+     INNER JOIN `dbt-gcp-enhance.c4_mart.dim_product` AS p_view ON iv.product_id = p_view.product_id
+     WHERE iv.view_date BETWEEN '2020-11-01' AND '2021-01-31'
+       AND s.person_key = ol.person_key
+       AND iv.user_pseudo_id != ol.user_pseudo_id
+       AND p_view.category = p_ord.category )
+GROUP BY p_ord.category
+ORDER BY sales_amount DESC",d4ad7df6b7337ae03e2b43ca50e58c3b837ad4d4181d1db3f9f13b8f33299288,True,ok,,20,3,0,,220798121,221249536,2444,41faacb0-d3a1-4204-b6a7-79183533bedc,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C4/X1/kc_import_2.json,False,
+C4/X1/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:18:45.319550+00:00,C4,X1,3,kc_import,gemini,"WITH period_views AS
+  (SELECT DISTINCT s.person_key,
+                   p.category,
+                   iv.user_pseudo_id
+   FROM `dbt-gcp-enhance.c4_mart.fct_item_views` AS iv
+   INNER JOIN `dbt-gcp-enhance.c4_mart.fct_sessions` AS s ON iv.session_key = s.session_key
+   INNER JOIN `dbt-gcp-enhance.c4_mart.dim_product` AS p ON iv.product_id = p.product_id
+   WHERE iv.view_date BETWEEN '2020-11-01' AND '2021-01-31'
+     AND s.person_key IS NOT NULL )
+SELECT p.category,
+       COUNT(DISTINCT ol.person_key) AS persons,
+       COUNT(DISTINCT ol.order_line_id) AS lines,
+       SUM(ol.line_amount) AS sales_amount
+FROM `dbt-gcp-enhance.c4_mart.fct_order_lines` AS ol
+INNER JOIN `dbt-gcp-enhance.c4_mart.dim_product` AS p ON ol.product_id = p.product_id
+WHERE ol.order_date BETWEEN '2020-11-01' AND '2021-01-31'
+  AND ol.is_cancelled = FALSE
+  AND ol.person_key IS NOT NULL
+  AND EXISTS
+    (SELECT 1
+     FROM period_views AS pv
+     WHERE pv.person_key = ol.person_key
+       AND pv.category = p.category
+       AND pv.user_pseudo_id != ol.user_pseudo_id )
+GROUP BY p.category
+ORDER BY sales_amount DESC",d10fdc1fa8bc0c5fa15e20ae9e5fb18e21863956f0138f9e8e619fbd25248b8d,True,ok,,26,3,1,,220798121,221249536,1395,56798210-b5a1-4b8f-ac64-5b104880217a,8,25ba752abc0ca3fb953cb2a4d68888e8f518fbf9593fcc9c61692b1b6c9dfe29,1,out/263a5fa8f4ca/C4/X1/kc_import_3.json,False,
+C4/X2/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:19:04.216347+00:00,C4,X2,1,kc_import,gemini,"WITH target_members AS
+  (SELECT DISTINCT o.person_key,
+                   m.member_rank
+   FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+   INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON o.person_key = m.person_key
+   WHERE o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND NOT o.is_cancelled
+     AND o.person_key IS NOT NULL ),
+     orders_summary AS
+  (SELECT tm.person_key,
+          COUNT(DISTINCT o.order_id) AS order_count,
+          COALESCE(SUM(ol.line_amount), 0) AS gross_sales
+   FROM target_members AS tm
+   INNER JOIN `dbt-gcp-enhance.c4_mart.fct_orders` AS o ON tm.person_key = o.person_key
+   AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   AND NOT o.is_cancelled
+   INNER JOIN `dbt-gcp-enhance.c4_mart.fct_order_lines` AS ol ON o.order_id = ol.order_id
+   AND NOT ol.is_cancelled
+   GROUP BY tm.person_key),
+     returns_summary AS
+  (SELECT tm.person_key,
+          COALESCE(SUM(r.refund_amount), 0) AS refund_amount
+   FROM target_members AS tm
+   INNER JOIN `dbt-gcp-enhance.c4_mart.fct_orders` AS o ON tm.person_key = o.person_key
+   AND o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   AND NOT o.is_cancelled
+   INNER JOIN `dbt-gcp-enhance.c4_mart.fct_returns` AS r ON o.order_id = r.order_id
+   GROUP BY tm.person_key),
+     sessions_summary AS
+  (SELECT tm.person_key,
+          COUNT(DISTINCT s.session_key) AS session_count
+   FROM target_members AS tm
+   INNER JOIN `dbt-gcp-enhance.c4_mart.fct_sessions` AS s ON tm.person_key = s.person_key
+   AND s.session_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+   GROUP BY tm.person_key)
+SELECT tm.member_rank,
+       COUNT(DISTINCT tm.person_key) AS persons,
+       SUM(COALESCE(os.order_count, 0)) AS orders,
+       SUM(COALESCE(os.gross_sales, 0)) AS gross_sales,
+       SUM(COALESCE(rs.refund_amount, 0)) AS refund_amount,
+       ROUND(SAFE_DIVIDE(SUM(COALESCE(rs.refund_amount, 0)), SUM(COALESCE(os.gross_sales, 0))), 4) AS refund_rate,
+       SUM(COALESCE(ss.session_count, 0)) AS sessions,
+       ROUND(SAFE_DIVIDE(SUM(COALESCE(ss.session_count, 0)), COUNT(DISTINCT tm.person_key)), 4) AS sessions_per_person
+FROM target_members AS tm
+LEFT JOIN orders_summary AS os ON tm.person_key = os.person_key
+LEFT JOIN returns_summary AS rs ON tm.person_key = rs.person_key
+LEFT JOIN sessions_summary AS ss ON tm.person_key = ss.person_key
+GROUP BY tm.member_rank
+ORDER BY CASE tm.member_rank
+             WHEN 'platinum' THEN 1
+             WHEN 'gold' THEN 2
+             WHEN 'silver' THEN 3
+             WHEN 'bronze' THEN 4
+             ELSE 5
+         END;",7df82dffd355c9b7c004c20ae88ed2559bc732f88baab0a230fd0c7cda9423ea,True,ok,,55,9,4,,17213614,52428800,371,7e4dab32-77be-4e6e-9dcf-c171d6ee2704,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C4/X2/kc_import_1.json,False,
+C4/X2/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:19:27.352897+00:00,C4,X2,2,kc_import,gemini,"WITH valid_orders AS
+  (SELECT o.order_id,
+          o.person_key,
+          m.member_rank,
+          o.merchandise_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+   INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON o.person_key = m.person_key
+   WHERE o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND NOT o.is_cancelled ),
+     order_returns AS
+  (SELECT r.order_id,
+          SUM(r.refund_amount) AS refund_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_returns` AS r
+   GROUP BY r.order_id),
+     order_agg AS
+  (SELECT vo.member_rank,
+          COUNT(DISTINCT vo.person_key) AS persons,
+          COUNT(DISTINCT vo.order_id) AS orders,
+          SUM(vo.merchandise_amount) AS gross_sales,
+          COALESCE(SUM(orr.refund_amount), 0) AS refund_amount
+   FROM valid_orders AS vo
+   LEFT JOIN order_returns AS orr ON vo.order_id = orr.order_id
+   GROUP BY vo.member_rank),
+     ordered_persons AS
+  (SELECT DISTINCT person_key,
+                   member_rank
+   FROM valid_orders),
+     session_agg AS
+  (SELECT op.member_rank,
+          COUNT(DISTINCT s.session_key) AS sessions
+   FROM ordered_persons AS op
+   LEFT JOIN `dbt-gcp-enhance.c4_mart.fct_sessions` AS s ON op.person_key = s.person_key
+   GROUP BY op.member_rank)
+SELECT oa.member_rank,
+       oa.persons,
+       oa.orders,
+       oa.gross_sales,
+       oa.refund_amount,
+       ROUND(SAFE_DIVIDE(oa.refund_amount, oa.gross_sales), 4) AS refund_rate,
+       COALESCE(sa.sessions, 0) AS sessions,
+       ROUND(SAFE_DIVIDE(COALESCE(sa.sessions, 0), oa.persons), 4) AS sessions_per_person
+FROM order_agg AS oa
+LEFT JOIN session_agg AS sa ON oa.member_rank = sa.member_rank
+ORDER BY oa.gross_sales DESC",bb7c7237b490824b8df5044e3bc2124567d94d246b1e4ae8a40efb061947e2d5,True,ok,,44,4,5,,14058819,41943040,263,49616de5-e6d1-4f50-8a02-68f1b7b2d623,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C4/X2/kc_import_2.json,False,
+C4/X2/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:19:50.090110+00:00,C4,X2,3,kc_import,gemini,"WITH valid_orders AS
+  (SELECT o.order_id,
+          o.person_key,
+          m.member_rank,
+          o.merchandise_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+   INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON o.person_key = m.person_key
+   WHERE o.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND o.is_cancelled = FALSE ),
+     order_returns AS
+  (SELECT r.order_id,
+          SUM(r.refund_amount) AS refund_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_returns` AS r
+   GROUP BY r.order_id),
+     member_order_stats AS
+  (SELECT vo.member_rank,
+          COUNT(DISTINCT vo.person_key) AS persons,
+          COUNT(DISTINCT vo.order_id) AS orders,
+          SUM(vo.merchandise_amount) AS gross_sales,
+          COALESCE(SUM(orr.refund_amount), 0) AS refund_amount
+   FROM valid_orders AS vo
+   LEFT JOIN order_returns AS orr ON vo.order_id = orr.order_id
+   GROUP BY vo.member_rank),
+     ordered_persons AS
+  (SELECT DISTINCT person_key,
+                   member_rank
+   FROM valid_orders),
+     member_session_stats AS
+  (SELECT op.member_rank,
+          COUNT(DISTINCT s.session_key) AS sessions
+   FROM ordered_persons AS op
+   LEFT JOIN `dbt-gcp-enhance.c4_mart.fct_sessions` AS s ON op.person_key = s.person_key
+   GROUP BY op.member_rank)
+SELECT mos.member_rank,
+       mos.persons,
+       mos.orders,
+       mos.gross_sales,
+       mos.refund_amount,
+       ROUND(SAFE_DIVIDE(mos.refund_amount, mos.gross_sales), 4) AS refund_rate,
+       COALESCE(mss.sessions, 0) AS sessions,
+       ROUND(SAFE_DIVIDE(COALESCE(mss.sessions, 0), mos.persons), 4) AS sessions_per_person
+FROM member_order_stats AS mos
+LEFT JOIN member_session_stats AS mss ON mos.member_rank = mss.member_rank
+ORDER BY mos.gross_sales DESC",e1e15e3710c2ceebe77d8c6620249e9767d76da943c0843d8e75d004a1591647,True,ok,,44,4,5,,14058819,41943040,221,48a0616d-b7c8-41e1-8a0d-656e5d56f3d5,4,4f349a05cfaf0369cefb17174b9dd7d258b1ec9a6cc0a2dff6ff54e4faada8ab,1,out/263a5fa8f4ca/C4/X2/kc_import_3.json,False,
+C4/X3/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:20:09.407285+00:00,C4,X3,1,kc_import,gemini,"WITH valid_order_products AS
+  (SELECT DISTINCT fol.order_id,
+                   fol.product_id
+   FROM `dbt-gcp-enhance.c4_mart.fct_order_lines` AS fol
+   WHERE fol.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND fol.is_cancelled = FALSE ),
+     returned_order_products AS
+  (SELECT DISTINCT fr.order_id,
+                   fr.product_id
+   FROM `dbt-gcp-enhance.c4_mart.fct_returns` AS fr),
+     order_pairs AS
+  (SELECT a.order_id,
+          a.product_id AS product_a,
+          b.product_id AS product_b,
+          (ra.order_id IS NOT NULL
+           OR rb.order_id IS NOT NULL) AS has_return
+   FROM valid_order_products AS a
+   INNER JOIN valid_order_products AS b ON a.order_id = b.order_id
+   AND a.product_id < b.product_id
+   LEFT JOIN returned_order_products AS ra ON a.order_id = ra.order_id
+   AND a.product_id = ra.product_id
+   LEFT JOIN returned_order_products AS rb ON b.order_id = rb.order_id
+   AND b.product_id = rb.product_id),
+     pair_stats AS
+  (SELECT product_a,
+          product_b,
+          COUNT(DISTINCT order_id) AS orders,
+          ROUND(SAFE_DIVIDE(COUNTIF(has_return), COUNT(DISTINCT order_id)), 4) AS return_order_rate
+   FROM order_pairs
+   GROUP BY product_a,
+            product_b)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+                         product_a,
+                         product_b,
+                         orders,
+                         return_order_rate
+FROM pair_stats
+ORDER BY rank_no ASC
+LIMIT 5",200c5a730f6edf1f00cad6431c038db79afb6db6a37ecb5e5fa3134017a483e2,True,ok,,40,3,4,,369322,20971520,1177,500db825-3207-45d9-a8cd-5d039a399da0,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C4/X3/kc_import_1.json,False,
+C4/X3/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:20:30.665768+00:00,C4,X3,2,kc_import,gemini,"WITH returned_order_products AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM `dbt-gcp-enhance.c4_mart.fct_returns`),
+     valid_order_products AS
+  (SELECT DISTINCT ol.order_id,
+                   ol.product_id,
+                   CASE
+                       WHEN r.order_id IS NOT NULL THEN 1
+                       ELSE 0
+                   END AS has_return
+   FROM `dbt-gcp-enhance.c4_mart.fct_order_lines` AS ol
+   LEFT JOIN returned_order_products AS r ON ol.order_id = r.order_id
+   AND ol.product_id = r.product_id
+   WHERE ol.is_cancelled = FALSE
+     AND ol.order_date BETWEEN '2020-11-01' AND '2021-01-31' ),
+     pair_stats AS
+  (SELECT a.product_id AS product_a,
+          b.product_id AS product_b,
+          COUNT(*) AS orders,
+          ROUND(SAFE_DIVIDE(SUM(GREATEST(a.has_return, b.has_return)), COUNT(*)), 4) AS return_order_rate
+   FROM valid_order_products AS a
+   INNER JOIN valid_order_products AS b ON a.order_id = b.order_id
+   AND a.product_id < b.product_id
+   GROUP BY a.product_id,
+            b.product_id)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+                         product_a,
+                         product_b,
+                         orders,
+                         return_order_rate
+FROM pair_stats
+ORDER BY orders DESC,
+         product_a ASC,
+         product_b ASC
+LIMIT 5",6100adfed6bc128e89c61578ad4ec8a4ba0d9a99e03352ba9221106c0a7591e8,True,ok,,37,2,3,,369322,20971520,801,ce7421b2-ddf1-4a48-8b6e-21d091abafc5,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C4/X3/kc_import_2.json,False,
+C4/X3/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:20:49.074856+00:00,C4,X3,3,kc_import,gemini,"WITH valid_orders AS
+  (SELECT order_id,
+          order_date
+   FROM `dbt-gcp-enhance.c4_mart.fct_orders`
+   WHERE NOT is_cancelled
+     AND order_date BETWEEN '2020-11-01' AND '2021-01-31' ),
+     order_products AS
+  (SELECT DISTINCT ol.order_id,
+                   ol.product_id
+   FROM `dbt-gcp-enhance.c4_mart.fct_order_lines` ol
+   INNER JOIN valid_orders vo ON ol.order_id = vo.order_id
+   WHERE NOT ol.is_cancelled ),
+     pairs AS
+  (SELECT p1.order_id,
+          p1.product_id AS product_a,
+          p2.product_id AS product_b
+   FROM order_products p1
+   INNER JOIN order_products p2 ON p1.order_id = p2.order_id
+   AND p1.product_id < p2.product_id),
+     returns_per_order_product AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM `dbt-gcp-enhance.c4_mart.fct_returns`),
+     pair_metrics AS
+  (SELECT p.product_a,
+          p.product_b,
+          COUNT(DISTINCT p.order_id) AS orders,
+          COUNT(DISTINCT CASE
+                             WHEN r1.product_id IS NOT NULL
+                                  OR r2.product_id IS NOT NULL THEN p.order_id
+                         END) AS return_orders,
+          ROUND(COUNT(DISTINCT CASE
+                                   WHEN r1.product_id IS NOT NULL
+                                        OR r2.product_id IS NOT NULL THEN p.order_id
+                               END) / COUNT(DISTINCT p.order_id), 4) AS return_order_rate
+   FROM pairs p
+   LEFT JOIN returns_per_order_product r1 ON p.order_id = r1.order_id
+   AND p.product_a = r1.product_id
+   LEFT JOIN returns_per_order_product r2 ON p.order_id = r2.order_id
+   AND p.product_b = r2.product_id
+   GROUP BY p.product_a,
+            p.product_b)
+SELECT ROW_NUMBER() OVER (
+                          ORDER BY orders DESC, product_a ASC, product_b ASC) AS rank_no,
+                         product_a,
+                         product_b,
+                         orders,
+                         return_order_rate
+FROM pair_metrics
+ORDER BY rank_no
+LIMIT 5;",b331f26a07c15b047af8bbf6a0930287a0757367df1947b16de79f47bde2966a,True,ok,,51,4,5,,337914,31457280,1578,ac0a0d1f-394c-413e-a519-612a8b811e84,5,6e50546a5b94aacd4a2176fa77bfd3a6298afe0473c5067f38489020fc619173,1,out/263a5fa8f4ca/C4/X3/kc_import_3.json,False,
+C4/X4/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:21:07.373805+00:00,C4,X4,1,kc_import,gemini,"WITH valid_lines AS
+  (SELECT order_id,
+          product_id,
+          line_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_order_lines`
+   WHERE order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND is_cancelled = FALSE ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS total_sales
+   FROM valid_lines
+   GROUP BY product_id),
+     seed AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY total_sales DESC, product_id ASC
+   LIMIT 1),
+     order_products AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM valid_lines),
+     hop1_products AS
+  (SELECT DISTINCT op2.product_id
+   FROM seed s
+   INNER JOIN order_products op1 ON op1.product_id = s.seed_product_id
+   INNER JOIN order_products op2 ON op1.order_id = op2.order_id
+   WHERE op2.product_id != s.seed_product_id ),
+     hop2_products AS
+  (SELECT DISTINCT op2.product_id
+   FROM hop1_products h1
+   INNER JOIN order_products op1 ON op1.product_id = h1.product_id
+   INNER JOIN order_products op2 ON op1.order_id = op2.order_id
+   CROSS JOIN seed s
+   WHERE op2.product_id != s.seed_product_id
+     AND op2.product_id NOT IN
+       (SELECT product_id
+        FROM hop1_products) ),
+     hop_union AS
+  (SELECT s.seed_product_id,
+          1 AS hop,
+          h1.product_id
+   FROM hop1_products h1
+   CROSS JOIN seed s
+   UNION ALL SELECT s.seed_product_id,
+                    2 AS hop,
+                    h2.product_id
+   FROM hop2_products h2
+   CROSS JOIN seed s)
+SELECT hu.seed_product_id,
+       hu.hop,
+       COUNT(DISTINCT hu.product_id) AS products,
+       COALESCE(SUM(ps.total_sales), 0) AS sales_amount
+FROM hop_union hu
+LEFT JOIN product_sales ps ON hu.product_id = ps.product_id
+GROUP BY hu.seed_product_id,
+         hu.hop
+ORDER BY hu.hop ASC;",cdfbe299bb25852bcb6a1a7c5b4e011eca6d4090f88708c100f2e592a3eec5b6,True,ok,,57,8,7,,585095,10485760,231,89b885e7-f19f-40ef-b538-1acfbed05ec9,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C4/X4/kc_import_1.json,False,
+C4/X4/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:21:27.887921+00:00,C4,X4,2,kc_import,gemini,"WITH valid_lines AS
+  (SELECT order_id,
+          product_id,
+          line_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_order_lines`
+   WHERE order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND NOT is_cancelled ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS sales_amount
+   FROM valid_lines
+   GROUP BY product_id),
+     seed AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY sales_amount DESC, product_id ASC
+   LIMIT 1),
+     order_products AS
+  (SELECT DISTINCT order_id,
+                   product_id
+   FROM valid_lines),
+     hop1 AS
+  (SELECT DISTINCT s.seed_product_id,
+                   op2.product_id
+   FROM seed AS s
+   INNER JOIN order_products AS op1 ON s.seed_product_id = op1.product_id
+   INNER JOIN order_products AS op2 ON op1.order_id = op2.order_id
+   WHERE op2.product_id != s.seed_product_id ),
+     hop2 AS
+  (SELECT DISTINCT h1.seed_product_id,
+                   op2.product_id
+   FROM hop1 AS h1
+   INNER JOIN order_products AS op1 ON h1.product_id = op1.product_id
+   INNER JOIN order_products AS op2 ON op1.order_id = op2.order_id
+   WHERE op2.product_id != h1.seed_product_id
+     AND op2.product_id NOT IN
+       (SELECT product_id
+        FROM hop1) ),
+     all_hops AS
+  (SELECT seed_product_id,
+          1 AS hop,
+          product_id
+   FROM hop1
+   UNION ALL SELECT seed_product_id,
+                    2 AS hop,
+                    product_id
+   FROM hop2)
+SELECT ah.seed_product_id,
+       ah.hop,
+       COUNT(DISTINCT ah.product_id) AS products,
+       SUM(ps.sales_amount) AS sales_amount
+FROM all_hops AS ah
+INNER JOIN product_sales AS ps ON ah.product_id = ps.product_id
+GROUP BY ah.seed_product_id,
+         ah.hop
+ORDER BY ah.hop ASC",93e1c72b0711c471f87ef0961daca44fe0ad2aea35bd04af5fecaf68497015eb,True,ok,,56,5,7,,585095,10485760,185,5a552315-e66a-4b64-9cdf-e3f762b6a41f,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C4/X4/kc_import_2.json,False,
+C4/X4/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:22:22.657882+00:00,C4,X4,3,kc_import,gemini,"WITH period_order_lines AS
+  (SELECT ol.order_id,
+          ol.product_id,
+          ol.line_amount
+   FROM `dbt-gcp-enhance.c4_mart.fct_order_lines` AS ol
+   WHERE ol.order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31'
+     AND NOT ol.is_cancelled ),
+     product_sales AS
+  (SELECT product_id,
+          SUM(line_amount) AS total_sales
+   FROM period_order_lines
+   GROUP BY product_id),
+     seed AS
+  (SELECT product_id AS seed_product_id
+   FROM product_sales
+   ORDER BY total_sales DESC, product_id ASC
+   LIMIT 1),
+     seed_orders AS
+  (SELECT DISTINCT pol.order_id
+   FROM period_order_lines AS pol
+   CROSS JOIN seed AS s
+   WHERE pol.product_id = s.seed_product_id ),
+     hop1_products AS
+  (SELECT DISTINCT pol.product_id
+   FROM period_order_lines AS pol
+   INNER JOIN seed_orders AS so ON pol.order_id = so.order_id
+   CROSS JOIN seed AS s
+   WHERE pol.product_id != s.seed_product_id ),
+     hop1_orders AS
+  (SELECT DISTINCT pol.order_id
+   FROM period_order_lines AS pol
+   INNER JOIN hop1_products AS h1 ON pol.product_id = h1.product_id),
+     hop2_products AS
+  (SELECT DISTINCT pol.product_id
+   FROM period_order_lines AS pol
+   INNER JOIN hop1_orders AS ho ON pol.order_id = ho.order_id
+   CROSS JOIN seed AS s
+   WHERE pol.product_id != s.seed_product_id
+     AND pol.product_id NOT IN
+       (SELECT product_id
+        FROM hop1_products) ),
+     hops AS
+  (SELECT 1 AS hop,
+          product_id
+   FROM hop1_products
+   UNION ALL SELECT 2 AS hop,
+                    product_id
+   FROM hop2_products)
+SELECT s.seed_product_id,
+       h.hop,
+       COUNT(DISTINCT h.product_id) AS products,
+       COALESCE(SUM(ps.total_sales), 0) AS sales_amount
+FROM hops AS h
+CROSS JOIN seed AS s
+LEFT JOIN product_sales AS ps ON h.product_id = ps.product_id
+GROUP BY s.seed_product_id,
+         h.hop
+ORDER BY h.hop;",cc107a7788b65e4c367dbdfff13ce54a41e2590d5a368aaafc7fd6935e7daa92,True,ok,,58,8,8,,585095,10485760,110,ccad38a5-884f-4b26-b321-5d3a5a2e446e,2,0f0ee63ce6146469434c4a3c11d73c7f846a1c145ce60046b0b0d28e5d4bb661,1,out/263a5fa8f4ca/C4/X4/kc_import_3.json,False,
+C4/X5/gemini/kc_import/1,263a5fa8f4ca,2026-12-15 11:22:43.270189+00:00,C4,X5,1,kc_import,gemini,"WITH valid_orders AS
+  (SELECT person_key,
+          ordered_at,
+          ROW_NUMBER() OVER (PARTITION BY person_key
+                             ORDER BY ordered_at ASC, order_id ASC) AS order_rn
+   FROM `dbt-gcp-enhance.c4_mart.fct_orders`
+   WHERE NOT is_cancelled
+     AND person_key IS NOT NULL
+     AND order_date BETWEEN DATE '2020-11-01' AND DATE '2021-01-31' ),
+     repeat_members AS
+  (SELECT person_key,
+          MAX(CASE
+                  WHEN order_rn = 1 THEN ordered_at
+              END) AS first_ordered_at,
+          MAX(CASE
+                  WHEN order_rn = 2 THEN ordered_at
+              END) AS second_ordered_at
+   FROM valid_orders
+   WHERE order_rn <= 2
+   GROUP BY person_key
+   HAVING COUNT(*) = 2),
+     member_sessions AS
+  (SELECT rm.person_key,
+          COUNT(s.session_key) AS session_count
+   FROM repeat_members AS rm
+   LEFT JOIN `dbt-gcp-enhance.c4_mart.fct_sessions` AS s ON rm.person_key = s.person_key
+   AND s.session_start_at > rm.first_ordered_at
+   AND s.session_start_at <= rm.second_ordered_at
+   GROUP BY rm.person_key)
+SELECT m.member_rank,
+       COUNT(*) AS persons,
+       SUM(ms.session_count) AS sessions,
+       ROUND(AVG(ms.session_count), 4) AS avg_sessions_between
+FROM member_sessions AS ms
+INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON ms.person_key = m.person_key
+GROUP BY m.member_rank
+ORDER BY m.member_rank",a8fc0d010752b4c2d80368ddf8bac3b0ae5e0c0938189792221d838fae211dcf,True,ok,,37,2,3,,16892876,31457280,3245,0b9e7170-0b96-460c-b43e-9194d4b241f6,4,dbecaadf743eb2dc6253b9c5547f5981702813b3b78454b9500290c836a521f8,1,out/263a5fa8f4ca/C4/X5/kc_import_1.json,False,
+C4/X5/gemini/kc_import/2,263a5fa8f4ca,2026-12-15 11:23:05.619006+00:00,C4,X5,2,kc_import,gemini,"WITH ranked_orders AS
+  (SELECT o.person_key,
+          o.ordered_at,
+          ROW_NUMBER() OVER (PARTITION BY o.person_key
+                             ORDER BY o.ordered_at ASC, o.order_id ASC) AS rn
+   FROM `dbt-gcp-enhance.c4_mart.fct_orders` AS o
+   WHERE o.person_key IS NOT NULL
+     AND o.is_cancelled = FALSE
+     AND o.order_date BETWEEN '2020-11-01' AND '2021-01-31' ),
+     two_or_more_orders AS
+  (SELECT person_key,
+          MAX(CASE
+                  WHEN rn = 1 THEN ordered_at
+              END) AS first_ordered_at,
+          MAX(CASE
+                  WHEN rn = 2 THEN ordered_at
+              END) AS second_ordered_at
+   FROM ranked_orders
+   WHERE rn <= 2
+   GROUP BY person_key
+   HAVING COUNT(*) = 2)
+SELECT m.member_rank,
+       COUNT(DISTINCT t.person_key) AS persons,
+       COUNT(s.session_key) AS sessions,
+       ROUND(SAFE_DIVIDE(COUNT(s.session_key), COUNT(DISTINCT t.person_key)), 4) AS avg_sessions_between
+FROM two_or_more_orders AS t
+INNER JOIN `dbt-gcp-enhance.c4_mart.dim_member` AS m ON t.person_key = m.person_key
+LEFT JOIN `dbt-gcp-enhance.c4_mart.fct_sessions` AS s ON t.person_key = s.person_key
+AND s.session_start_at > t.first_ordered_at
+AND s.session_start_at <= t.second_ordered_at
+GROUP BY m.member_rank
+ORDER BY m.member_rank",6c291dc782247a9304fdeeadeb556f90925dce987adbd5e7c76d1f5431615b9a,True,ok,,32,2,2,,16892876,31457280,3095,f89a2d3c-19d0-446e-9dcf-af4b7c269ab5,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,out/263a5fa8f4ca/C4/X5/kc_import_2.json,False,
+C4/X5/gemini/kc_import/3,263a5fa8f4ca,2026-12-15 11:23:31.066278+00:00,C4,X5,3,kc_import,gemini,"WITH valid_orders AS
+  (SELECT person_key,
+          order_id,
+          ordered_at,
+          order_date,
+          ROW_NUMBER() OVER (PARTITION BY person_key
+                             ORDER BY ordered_at ASC, order_id ASC) AS order_num
+   FROM `dbt-gcp-enhance.c4_mart.fct_orders`
+   WHERE is_cancelled = FALSE
+     AND person_key IS NOT NULL
+     AND order_date BETWEEN '2020-11-01' AND '2021-01-31' ),
+     target_members AS
+  (SELECT o1.person_key,
+          o1.ordered_at AS first_ordered_at,
+          o2.ordered_at AS second_ordered_at
+   FROM valid_orders o1
+   JOIN valid_orders o2 ON o1.person_key = o2.person_key
+   AND o1.order_num = 1
+   AND o2.order_num = 2),
+     member_sessions AS
+  (SELECT tm.person_key,
+          COUNT(s.session_key) AS sessions_count
+   FROM target_members tm
+   LEFT JOIN `dbt-gcp-enhance.c4_mart.fct_sessions` s ON tm.person_key = s.person_key
+   AND s.session_start_at > tm.first_ordered_at
+   AND s.session_start_at < tm.second_ordered_at
+   GROUP BY tm.person_key)
+SELECT m.member_rank,
+       COUNT(tm.person_key) AS persons,
+       COALESCE(SUM(ms.sessions_count), 0) AS sessions,
+       ROUND(SAFE_DIVIDE(SUM(ms.sessions_count), COUNT(tm.person_key)), 4) AS avg_sessions_between
+FROM target_members tm
+JOIN `dbt-gcp-enhance.c4_mart.dim_member` m ON tm.person_key = m.person_key
+LEFT JOIN member_sessions ms ON tm.person_key = ms.person_key
+GROUP BY m.member_rank
+ORDER BY CASE m.member_rank
+             WHEN 'platinum' THEN 1
+             WHEN 'gold' THEN 2
+             WHEN 'silver' THEN 3
+             WHEN 'bronze' THEN 4
+             ELSE 5
+         END;",0ab1e9f03ec02982a200a600c015acc712341cb176c63d0a6cebea0e2de100ae,True,ok,,42,4,3,,16892876,31457280,13405,1d54614e-014b-4263-913f-c6e0721b31f7,4,cbad74421e353784d5c6ed95453ccd391801232f63cb6546677db18565cea130,1,out/263a5fa8f4ca/C4/X5/kc_import_3.json,False,
