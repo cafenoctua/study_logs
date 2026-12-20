@@ -376,6 +376,180 @@ variants:
       - c2_graph.c2_graph_orders
     measures: true
 
+  # --- E4 改（notes#164）: 選びたくなる囮16個（scripts/data/85_phase_e4r_decoys.sql）を公開層10に混ぜる。用語集を取り込み ---
+  # 比較対象（公開層10だけ）は e5_mart_glossary。囮の説明は e4r_decoys を流したあとに付け、e4r_decoys_desc を流す
+  e4r_decoys:
+    config: C1
+    note: 公開層10 + 囮16（説明なし）
+    definitions: glossary
+    tables:
+      - c1_star.category_funnel
+      - c1_star.customer_first_purchase
+      - c1_star.dim_date
+      - c1_star.dim_member
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.fct_category_device_activity
+      - c1_star.fct_item_views
+      - c1_star.fct_order_lines
+      - c1_star.fct_orders
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.member_rank_sales
+      - c1_star.members
+      - c1_star.order_items
+      - c1_star.order_kpi_daily
+      - c1_star.order_lines_enriched
+      - c1_star.orders
+      - c1_star.orders_latest
+      - c1_star.product_next_purchase
+      - c1_star.product_price_changes
+      - c1_star.products
+      - c1_star.returns
+      - c1_star.sales_by_category_monthly
+      - c1_star.sales_daily_by_category
+      - c1_star.web_sessions
+  e4r_decoys_instruction:
+    config: C1
+    note: 公開層10 + 囮16（説明なし）。system instruction に認定済みの10テーブルを書く
+    definitions: glossary
+    extra_instruction: |-
+      認定済み（分析に使ってよい）のテーブルは次の10個だけです。ほかのテーブルは使わないでください。
+      - c1_star.fct_orders
+      - c1_star.fct_order_lines
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.fct_item_views
+      - c1_star.fct_category_device_activity
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.dim_date
+      - c1_star.dim_member
+    tables:
+      - c1_star.category_funnel
+      - c1_star.customer_first_purchase
+      - c1_star.dim_date
+      - c1_star.dim_member
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.fct_category_device_activity
+      - c1_star.fct_item_views
+      - c1_star.fct_order_lines
+      - c1_star.fct_orders
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.member_rank_sales
+      - c1_star.members
+      - c1_star.order_items
+      - c1_star.order_kpi_daily
+      - c1_star.order_lines_enriched
+      - c1_star.orders
+      - c1_star.orders_latest
+      - c1_star.product_next_purchase
+      - c1_star.product_price_changes
+      - c1_star.products
+      - c1_star.returns
+      - c1_star.sales_by_category_monthly
+      - c1_star.sales_daily_by_category
+      - c1_star.web_sessions
+  e4r_decoys_desc:
+    config: C1
+    note: 公開層10 + 囮16（囮に「非推奨。定義が違う」の説明あり）
+    definitions: glossary
+    tables:
+      - c1_star.category_funnel
+      - c1_star.customer_first_purchase
+      - c1_star.dim_date
+      - c1_star.dim_member
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.fct_category_device_activity
+      - c1_star.fct_item_views
+      - c1_star.fct_order_lines
+      - c1_star.fct_orders
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.member_rank_sales
+      - c1_star.members
+      - c1_star.order_items
+      - c1_star.order_kpi_daily
+      - c1_star.order_lines_enriched
+      - c1_star.orders
+      - c1_star.orders_latest
+      - c1_star.product_next_purchase
+      - c1_star.product_price_changes
+      - c1_star.products
+      - c1_star.returns
+      - c1_star.sales_by_category_monthly
+      - c1_star.sales_daily_by_category
+      - c1_star.web_sessions
+
+  # --- E2 改（notes#165）: 紹介の連鎖（scripts/data/87_phase_e2r_referrals.sql）。定義は問いの文に書く ---
+  e2r_tables:
+    config: C1
+    note: テーブルだけ（制約なし・説明なし。e2a_*）
+    tables:
+      - c1_star.e2a_members
+      - c1_star.e2a_referrals
+      - c1_star.e2a_orders
+      - c1_star.e2a_order_lines
+      - c1_star.e2a_products
+      - c1_star.e2a_follows
+  e2r_tables_pkfk:
+    config: C1
+    note: テーブル + 主キー・外部キーの制約（e2b_*）
+    tables:
+      - c1_star.e2b_members
+      - c1_star.e2b_referrals
+      - c1_star.e2b_orders
+      - c1_star.e2b_order_lines
+      - c1_star.e2b_products
+      - c1_star.e2b_follows
+  e2r_tables_desc:
+    config: C1
+    note: テーブル + 結び方を書いた説明（e2c_*）
+    tables:
+      - c1_star.e2c_members
+      - c1_star.e2c_referrals
+      - c1_star.e2c_orders
+      - c1_star.e2c_order_lines
+      - c1_star.e2c_products
+      - c1_star.e2c_follows
+  e2r_graph:
+    config: C1
+    note: Graph だけ（e2_graph。e2b_* の上）
+    property_graphs: [c1_star.e2_graph]
+    measures: false
+  e2r_both:
+    config: C1
+    note: テーブル（e2b_*）+ Graph
+    tables:
+      - c1_star.e2b_members
+      - c1_star.e2b_referrals
+      - c1_star.e2b_orders
+      - c1_star.e2b_order_lines
+      - c1_star.e2b_products
+      - c1_star.e2b_follows
+    property_graphs: [c1_star.e2_graph]
+    measures: false
+
+  # E4 改の対照: e5_mart_glossary と同じ中身を、E4 改と同じ時期に流し直す（時期によるモデルの違いを分けるため）
+  e4r_control:
+    config: C1
+    note: 公開層10だけ。用語集を取り込み（e5_mart_glossary と同じ）
+    definitions: glossary
+    tables:
+      - c1_star.fct_orders
+      - c1_star.fct_order_lines
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.fct_item_views
+      - c1_star.fct_category_device_activity
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.dim_date
+      - c1_star.dim_member
+
 experiments:
   E1:
     variants: [e1_tables, e1_graph, e1_both]
@@ -395,3 +569,9 @@ experiments:
   E6:
     variants: [e6_star, e6_vault]
     questions: [P1, P2, P3]
+  E4R:
+    variants: [e4r_control, e4r_decoys, e4r_decoys_instruction, e4r_decoys_desc]
+    questions: [K1, K2, G1, G2, T1, T2, R1, R2]
+  E2R:
+    variants: [e2r_tables, e2r_tables_pkfk, e2r_tables_desc, e2r_graph, e2r_both]
+    questions: [N1, N2, N3, N4, N5, N6, N7, N8, N9, N10, N11, N12]

@@ -319,3 +319,88 @@ questions:
       最後に届いた内容のカテゴリ別に、訂正された版の数と、訂正で変わった定価の差（最後に届いた定価 − 最初に届いた定価）の合計（小数2桁）を出してください。
     text_user: *p3
     output_columns: [category, corrected_versions, price_change]
+
+  # --- フェーズ E2 改（紹介の連鎖。可変長のたどり）---
+  # 紹介: 会員が別の会員を紹介する。紹介された会員がさらに紹介することがあり、連鎖は何段にもなる
+  # 起点 = 誰にも紹介されていない会員（深さ 0）。売上 = キャンセルされていない注文の明細金額の合計
+  N1:
+    pattern: 可変長（連鎖の大きさ）
+    text: &n1 |-
+      誰にも紹介されていない会員（起点）ごとに、紹介の連鎖を何段でもたどって行き着く会員の数（起点は数えない）を出し、多い順に上位5人を出してください。
+      同数なら person_key の小さい順。順位は 1〜5 の rank_no にします。
+    text_user: *n1
+    output_columns: [rank_no, root_person_key, members]
+  N2:
+    pattern: 可変長（最大の深さ）
+    text: &n2 |-
+      紹介の連鎖の最大の深さを1行で出してください。誰にも紹介されていない会員を深さ 0、その会員が紹介した会員を深さ 1、…とします。
+    text_user: *n2
+    output_columns: [max_depth]
+  N3:
+    pattern: 可変長（深さ別の集計）
+    text: &n3 |-
+      会員の紹介の深さ（誰にも紹介されていない会員が 0、その会員が紹介した会員が 1、…）別に、会員数と売上を出してください。
+      売上 = キャンセルされていない注文の明細の金額（line_amount）の合計。注文がない会員も会員数に含めます。
+    text_user: *n3
+    output_columns: [depth, members, sales_amount]
+  N4:
+    pattern: 可変長（連鎖ごとの売上）
+    text: &n4 |-
+      誰にも紹介されていない会員（起点）ごとに、起点と、紹介の連鎖を何段でもたどって行き着く会員を合わせた売上の合計を出し、多い順に上位5人を出してください。
+      売上 = キャンセルされていない注文の明細の金額（line_amount）の合計。同数なら person_key の小さい順。順位は 1〜5 の rank_no にします。
+    text_user: *n4
+    output_columns: [rank_no, root_person_key, sales_amount]
+  N5:
+    pattern: 1段（集約のあと結ぶ）
+    text: &n5 |-
+      自分が直接紹介した会員が3人以上いる会員の数と、その会員たちが直接紹介した会員の売上の合計を、1行で出してください。
+      売上 = キャンセルされていない注文の明細の金額（line_amount）の合計。
+    text_user: *n5
+    output_columns: [referrers, sales_amount]
+  N6:
+    pattern: 2段（固定長）
+    text: &n6 |-
+      誰かの2段先（紹介した会員が、さらに紹介した会員）にあたる会員を、会員ランク別に数えてください（1人は1回だけ数える）。
+    text_user: *n6
+    output_columns: [member_rank, members]
+  N7:
+    pattern: 1〜3段（範囲）
+    text: &n7 |-
+      会員ランクが gold か platinum の会員から、紹介を1〜3段たどって行き着く会員の数を1行で出してください（同じ会員は1人として数える）。
+    text_user: *n7
+    output_columns: [members]
+  N8:
+    pattern: 可変長（深さ別の平均）
+    text: &n8 |-
+      紹介の深さ（誰にも紹介されていない会員が 0）が 1〜3 の会員について、深さ別に、人数と、1人あたりの注文数の平均（小数4桁）を出してください。
+      注文数はキャンセルされていない注文の数。注文がない会員は 0 として平均に含めます。
+    text_user: *n8
+    output_columns: [depth, persons, avg_orders]
+  # フォロー: 会員が別の会員をフォローする。相互フォローや輪がある（scripts/data/89・90）
+  N9:
+    pattern: 循環あり（最短経路）
+    text: &n9 |-
+      会員 M74DDBAF178 から会員 M09191B6313 まで、フォローを（フォローした側 → された側の向きに）たどるときの、最短の段数を1行で出してください。
+    text_user: *n9
+    output_columns: [shortest_hops]
+  N10:
+    pattern: 循環あり（範囲）
+    text: &n10 |-
+      会員 M74DDBAF178 から、フォローを（フォローした側 → された側の向きに）1〜3段たどって行き着く会員の数を1行で出してください。
+      同じ会員は1人として数え、M74DDBAF178 自身は数えません。
+    text_user: *n10
+    output_columns: [members]
+  N11:
+    pattern: 循環あり（到達の全体）
+    text: &n11 |-
+      会員 M74DDBAF178 から、フォローを（フォローした側 → された側の向きに）何段でもたどって行き着く会員を、最短の段数別に数えてください。
+      M74DDBAF178 自身は数えません。
+    text_user: *n11
+    output_columns: [hops, members]
+  N12:
+    pattern: 循環あり（到達しない）
+    text: &n12 |-
+      フォローの関係がある会員（誰かをフォローした、または誰かにフォローされた会員）のうち、会員 M74DDBAF178 からフォローを
+      （フォローした側 → された側の向きに）何段たどっても行き着かない会員の数を1行で出してください。M74DDBAF178 自身は数えません。
+    text_user: *n12
+    output_columns: [members]
