@@ -246,3 +246,16 @@ chat の宛先は `projects/<P>/locations/<location>` なので、`dataAgents.ch
 - D3 は C2 だけが足す前から解けた。C2 は Raw Vault の GA4 イベント（page_location を持つ）を公開層の Graph に載せているため
 - D3 の外れ（足した後）は全部、page_view のないセッション（landing_page が NULL）を除かず、NULL の行が4位に入ったもの。ユーザー向けの問いの文（text_user）にこの除外を書いていないので、構成の差ではなく問いの文の不備とみなす
 - 人が公開層の外から直接解くと、スキャン量は 170〜480 MB（GA4 の生データ・staging・Vault）。列を足した後は C0・C1・C4 が 1〜57 MB、C2 が 18〜599 MB
+
+## フェーズ E: 機能別のバリアント（cafenoctua/notes#155）
+
+1つの要因だけを変えたデータエージェント（バリアント）を `specs/phase_e.yaml` に書き、実験ごとに流す。
+
+```bash
+uv run dbt-gcp-eval phase-e-glossary            # 用語集を specs/glossary_terms.yaml に書き出す（定義の文。置き場を変えても同じ文）
+uv run dbt-gcp-eval phase-e --experiment E1     # 実験のバリアント × 問い × 試行（eval.attempts にある試行は飛ばす。429 は待ってやり直す）
+```
+
+- 正解と材料: `scripts/data/80_truth_phase_e1.sql`（F1〜F6）、`81_phase_e5_staging.sql`（staging の写し）、`82_truth_phase_e2.sql`（H1〜H6）、
+  `83_phase_e4_decoys.sql`（囮の view 90個）、`84_truth_phase_e6.sql`（P1〜P3）
+- F・H・P の問いは、調べたい機能以外の影響を消すため、業務の定義を問いの文に書く

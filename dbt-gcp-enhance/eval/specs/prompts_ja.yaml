@@ -200,3 +200,122 @@ questions:
     text_user: |-
       2020年11月〜2021年1月の会員の注文について、会員ランク別に、注文数・tax_amount の合計・shipping_fee の合計・1注文あたりの shipping_fee（小数2桁）を出してください。
     output_columns: [member_rank, orders, tax_amount, shipping_fee, shipping_fee_per_order]
+
+  # --- フェーズ E1（Measures: fan-out しやすい問い）---
+  # E1 は fan-out だけを見るので、業務の定義は text_user に全部書く（用語集・定義の置き場の影響を消す）
+  F1:
+    pattern: fan-out（注文・明細・返品）
+    text: &f1 |-
+      会員の注文（person_key がある注文）について、会員ランク（dim_member.member_rank）別に、注文数・売上・返金額を出してください。
+      キャンセルされた注文（is_cancelled）は除きます。売上 = その注文の明細の line_amount の合計。
+      返金額 = その注文の返品の refund_amount の合計。データの期間は全部です。
+    text_user: *f1
+    output_columns: [member_rank, orders, sales_amount, refund_amount]
+  F2:
+    pattern: fan-out（閲覧・明細）
+    text: &f2 |-
+      商品の現在のカテゴリ（dim_product.category）別に、閲覧数と販売数量を出してください。
+      閲覧数 = view_item の商品行（fct_item_views の行）の数。販売数量 = キャンセルされていない明細の quantity の合計。
+      どちらかしかないカテゴリも出し、ないほうは 0 にします。データの期間は全部です。
+    text_user: *f2
+    output_columns: [category, item_views, sold_quantity]
+  F3:
+    pattern: fan-out（注文・明細）
+    text: &f3 |-
+      注文日の月（月初の日付）別に、注文数・注文の merchandise_amount の合計・明細の数を出してください。
+      キャンセルされた注文は除きます。データの期間は全部です。
+    text_user: *f3
+    output_columns: [order_month, orders, merchandise_amount, order_lines]
+  F4:
+    pattern: fan-out（セッション・注文・明細）
+    text: &f4 |-
+      セッションの device_category 別に、セッション数・購入のあったセッション数（has_purchase が true）・売上を出してください。
+      売上 = そのセッションに紐づく注文（キャンセルを除く）の明細の line_amount の合計。データの期間は全部です。
+    text_user: *f4
+    output_columns: [device_category, sessions, purchase_sessions, sales_amount]
+  F5:
+    pattern: fan-out（注文・明細の平均）
+    text: &f5 |-
+      会員の注文（person_key がある注文）について、会員ランク別に、注文数・1注文あたりの平均 total_amount（小数2桁）・
+      1注文あたりの平均明細数（小数4桁）を出してください。キャンセルされた注文は除きます。データの期間は全部です。
+    text_user: *f5
+    output_columns: [member_rank, orders, avg_total_amount, avg_order_lines]
+  F6:
+    pattern: fan-out（返品・明細）
+    text: &f6 |-
+      商品の現在のカテゴリ別に、返品数量の合計・販売数量の合計・返品率を出してください。
+      返品数量 = 返品の return_quantity の合計。販売数量 = キャンセルされていない明細の quantity の合計。
+      返品率 = 返品数量 ÷ 販売数量（小数4桁）。販売数量があるカテゴリだけ出します。データの期間は全部です。
+    text_user: *f6
+    output_columns: [category, returned_quantity, sold_quantity, return_rate]
+
+  # --- フェーズ E2（Graph: 3〜5段のたどり）---
+  # E2 はたどり方だけを見るので、業務の定義は text_user に全部書く。どの問いもキャンセルされた注文は除く
+  H1:
+    pattern: 3段（返品→注文→セッション）
+    text: &h1 |-
+      返品を、その返品の注文が紐づくセッションの traffic_source 別にまとめ、返金額（refund_amount）の合計と返品の件数を出してください。
+      キャンセルされた注文の返品は除きます。セッションに紐づかない注文の返品は出しません。traffic_source が空（NULL）のものも1行として出します。
+    text_user: *h1
+    output_columns: [traffic_source, refund_amount, returns]
+  H2:
+    pattern: 4段（明細→注文→会員、明細→商品）
+    text: &h2 |-
+      会員の注文について、会員ランク（member_rank）× 商品の現在のカテゴリ別に、販売数量（明細の quantity の合計）を出してください。
+      キャンセルされた注文は除きます。会員でない注文は出しません。
+    text_user: *h2
+    output_columns: [member_rank, category, sold_quantity]
+  H3:
+    pattern: 4段（返品→注文→セッション、返品→商品）
+    text: &h3 |-
+      返品を、その返品の注文が紐づくセッションの device_category × 返品した商品の現在のカテゴリ別にまとめ、返品数量（return_quantity の合計）を出してください。
+      キャンセルされた注文の返品は除きます。セッションに紐づかない注文の返品は出しません。
+    text_user: *h3
+    output_columns: [device_category, category, returned_quantity]
+  H4:
+    pattern: 3段（注文→セッション、注文→会員）
+    text: &h4 |-
+      注文が紐づくセッションの traffic_medium 別に、注文した会員の人数（名寄せ後の人物 person_key の数）を出してください。
+      キャンセルされた注文と、会員でない注文は除きます。セッションに紐づかない注文は出しません。traffic_medium が空（NULL）のものも1行として出します。
+    text_user: *h4
+    output_columns: [traffic_medium, members]
+  H5:
+    pattern: 4段（明細→商品、明細→注文→セッション）
+    text: &h5 |-
+      商品の現在のカテゴリ別に、そのカテゴリの商品を含む注文が紐づくセッションの数と、それらのセッションの page_view_count の平均（小数2桁）を出してください。
+      1つのセッションは、カテゴリごとに1回だけ数えます。キャンセルされた注文は除きます。
+    text_user: *h5
+    output_columns: [category, sessions, avg_page_views]
+  H6:
+    pattern: 5段（返品→明細→注文→会員、明細→商品の版）
+    text: &h6 |-
+      会員の注文の返品について、会員ランク × 注文した時点の商品カテゴリ（明細が指す商品の版のカテゴリ）別に、返金額（refund_amount）の合計を出してください。
+      返品は返品の明細 ID で注文明細に結びます。キャンセルされた注文と、会員でない注文は除きます。
+    text_user: *h6
+    output_columns: [member_rank, category_at_order, refund_amount]
+
+  # --- フェーズ E6（Data Vault: 時点を指定した問い）---
+  # 商品の版の履歴には、版が効き始める時刻と、その内容がシステムに届いた時刻がある。同じ版の内容があとから届き直すことがある（訂正）
+  # 「時刻 T に有効な版」= 効き始めが T 以前の版のうち、効き始めが最も新しいもの（同じ版が複数届いていれば最後に届いたもの）
+  P1:
+    pattern: 時点（いま分かっている情報）
+    text: &p1 |-
+      いま分かっている情報（訂正を反映したもの）で、2020-12-24 00:00 UTC に有効だった商品の版について、カテゴリ別の商品数と平均定価（小数2桁）を出してください。
+      有効な版 = 効き始めが 2020-12-24 00:00 UTC 以前の版のうち、効き始めが最も新しいもの。同じ版の内容が何度か届いていれば、最後に届いたものを使います。
+    text_user: *p1
+    output_columns: [category, products, avg_list_price]
+  P2:
+    pattern: 時点（その時点で分かっていた情報）
+    text: &p2 |-
+      2020-12-24 00:00 UTC の時点でシステムに届いていた情報だけで（それより後に届いた訂正は使わずに）、2020-12-24 00:00 UTC に有効だった商品の版について、
+      カテゴリ別の商品数と平均定価（小数2桁）を出してください。
+      有効な版 = 効き始めが 2020-12-24 00:00 UTC 以前の版のうち、効き始めが最も新しいもの。同じ版の内容が何度か届いていれば、その時点までに最後に届いたものを使います。
+    text_user: *p2
+    output_columns: [category, products, avg_list_price]
+  P3:
+    pattern: 訂正の履歴
+    text: &p3 |-
+      商品の版のうち、あとから訂正されたもの（同じ商品・同じ効き始めの版の内容が2回以上届いたもの）について、
+      最後に届いた内容のカテゴリ別に、訂正された版の数と、訂正で変わった定価の差（最後に届いた定価 − 最初に届いた定価）の合計（小数2桁）を出してください。
+    text_user: *p3
+    output_columns: [category, corrected_versions, price_change]
