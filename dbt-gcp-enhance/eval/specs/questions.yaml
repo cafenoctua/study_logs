@@ -164,3 +164,43 @@ questions:
     ordered: false
     columns:
       avg_sessions_between: {tolerance: {abs: 0.0001}}
+
+  # --- フェーズ D（Mart にない指標・切り口。scripts/data/70_truth_phase_d.sql）---
+  D1:
+    truth_table: truth_d1
+    keys: [campaign]
+    values: [devices, buyer_devices, sales_amount]
+    optional: []
+    ordered: false
+    columns:
+      sales_amount: {tolerance: {abs: 0.01}}
+
+  D2:
+    truth_table: truth_d2
+    keys: [item_variant]
+    values: [item_views, devices]
+    optional: []
+    ordered: false
+
+  D3:
+    # トップ10の順位を比べる。同じセッション数どうしは順不同
+    truth_table: truth_d3
+    keys: []
+    values: [landing_page, sessions, page_views_per_session]
+    optional: [rank_no]
+    ordered: true
+    rank_column: rank_no
+    tie_column: sessions
+    columns:
+      page_views_per_session: {tolerance: {abs: 0.0001}}
+
+  D4:
+    truth_table: truth_d4
+    keys: [member_rank]
+    values: [orders, tax_amount, shipping_fee, shipping_fee_per_order]
+    optional: []
+    ordered: false
+    columns:
+      tax_amount: {tolerance: {abs: 0.01}}
+      shipping_fee: {tolerance: {abs: 0.01}}
+      shipping_fee_per_order: {tolerance: {abs: 0.01}}

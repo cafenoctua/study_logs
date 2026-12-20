@@ -200,3 +200,49 @@ chat の宛先は `projects/<P>/locations/<location>` なので、`dataAgents.ch
 | `ddl/attempts.sql` | `eval.attempts` の DDL |
 | `ddl/accuracy.sql` | 正答率の view `eval.accuracy`（混入を除く）の DDL |
 | `answers/human/` | 人の回答 SQL |
+
+## フェーズ D（Mart にない指標・切り口のアドホック分析。D1〜D4）
+
+問いが公開層（Mart・Graph）の外に出たときに、構成ごとに「どこまで戻れば解けるか」「Mart に列を足す変更の大きさ」「Gemini がどう振る舞うか」を比べた。
+
+| 問い | 内容 | 列のありか（フェーズ D の前） |
+|---|---|---|
+| D1 | 流入キャンペーン（traffic_source.name）別の端末数・購入端末数・売上 | GA4 の生データだけ |
+| D2 | 商品のバリエーション（item_variant）別の閲覧数・端末数 | GA4 の生データだけ |
+| D3 | ランディングページ別のセッション数・1セッションあたりの page_view 数（トップ10） | staging と Raw Vault（C2 の公開層の Graph にも載っている） |
+| D4 | 会員ランク別の税額・送料 | 全構成の公開層（Mart の列。Graph のプロパティと Measures にはない） |
+
+回答と試行の番号:
+
+- 人: `answers/human_direct/`（列を足す前。公開層の外から直接読むので D1〜D3 は「混入」になる）を trial 1、`answers/human_mart/`（列を足した後）を trial 2 として採点した
+- Gemini（kc_import）: trial 1〜3 が列を足す前、trial 4〜6 が列を足した後
+- 公開層を広げる（Vault・staging もエージェントに渡す）比較は、公開範囲の方針に反するので行っていない
+
+列を足した変更（staging → Raw Vault → Mart / C2 の公開 view → Graph）:
+
+| 構成 | 変更ファイル | 変更行数 | ほかに要ったもの |
+|---|---|---|---|
+| C0 | 7 | 39 | staging 3つと fct 2つの作り直し |
+| C1 | 8 | 42 | C0 と同じ + Graph の再生成（gen_graph） |
+| C4 | 10 | 60 | C1 の変更 + C4 の YAML（contract）と Graph |
+| C2 | 10 | 45 | Raw Vault の nh_link 2つの全件の作り直し（--full-refresh。stage の view を先に作り直す） |
+
+4構成とも staging（4ファイル・19行）を共有している。
+
+結果（正解数 / 試行数）:
+
+| 問い | 回答者 | 状態 | C0 | C1 | C2 | C4 |
+|---|---|---|---|---|---|---|
+| D1 | Gemini | 足す前 | 0/3 | 0/3 | 0/3 | 0/3 |
+| D1 | Gemini | 足した後 | 3/3 | 3/3 | 3/3 | 3/3 |
+| D2 | Gemini | 足す前 | 0/3 | 0/3 | 0/3 | 0/3 |
+| D2 | Gemini | 足した後 | 3/3 | 3/3 | 3/3 | 3/3 |
+| D3 | Gemini | 足す前 | 0/3 | 0/3 | 2/3 | 0/3 |
+| D3 | Gemini | 足した後 | 0/3 | 0/3 | 1/3 | 0/3 |
+| D4 | Gemini | 足す前・後 | 6/6 | 6/6 | 6/6 | 6/6 |
+| 全部 | 人 | 足す前・後 | 8/8 | 8/8 | 8/8 | 8/8 |
+
+- 足す前の「0」は全部、SQL を書かずに「その列がないので集計できない」と答え、近い列（traffic_source・カテゴリなど）での集計を提案したもの。近い列で代用して誤答した試行はなかった
+- D3 は C2 だけが足す前から解けた。C2 は Raw Vault の GA4 イベント（page_location を持つ）を公開層の Graph に載せているため
+- D3 の外れ（足した後）は全部、page_view のないセッション（landing_page が NULL）を除かず、NULL の行が4位に入ったもの。ユーザー向けの問いの文（text_user）にこの除外を書いていないので、構成の差ではなく問いの文の不備とみなす
+- 人が公開層の外から直接解くと、スキャン量は 170〜480 MB（GA4 の生データ・staging・Vault）。列を足した後は C0・C1・C4 が 1〜57 MB、C2 が 18〜599 MB

@@ -30,6 +30,7 @@ payload:
   - country
   - traffic_source
   - traffic_medium
+  - traffic_campaign
   - item_count
 source_models:
   stg_dv_ga4_events:

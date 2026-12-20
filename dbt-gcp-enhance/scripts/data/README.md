@@ -16,6 +16,7 @@ GA4 のプロファイリングと、ダミーデータ・正解テーブルを�
 | `45_check_sources.sql` | 一意性・罠の割合・再現性の検査（読むだけ） | D2〜D4 |
 | `50_truth.sql` | 8問の正解テーブル `truth.truth_k1`〜`truth_r2` | D5 notes#120 |
 | `60_truth_phase_c.sql` | フェーズ C（複雑な問い）の正解テーブル `truth.truth_x1`〜`truth_x5` | フェーズ C |
+| `70_truth_phase_d.sql` | フェーズ D（Mart にない指標・切り口のアドホック分析）の正解 truth_d1〜truth_d4。D1・D2 は GA4 の生データだけにある列、D3 は staging と Raw Vault にはあるが Mart にない列を使う |
 | `naive_check.sql` | 罠を踏む素朴な SQL と正解の差（読むだけ。フェーズ B の投入後に流す） | D5 notes#120 |
 | `90_load_crm_phase_b.sql` | フェーズ B で CRM を src に投入する | D4 notes#119 |
 

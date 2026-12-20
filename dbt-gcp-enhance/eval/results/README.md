@@ -4,8 +4,8 @@
 
 | ファイル | 中身 |
 |---|---|
-| `attempts.csv` | `eval.attempts` の全行（527 行。フェーズ C の 80 行を 2026-12-15 に追記）。同じ `attempt_key` を採点し直した行（R2 の流し直し）も含む。集計では `scored_at` が最新の行を使う |
-| `accuracy.csv` | `eval.accuracy`（構成 × 問い × 回答者 × 段階の正答率。混入を除く。202 行。フェーズ C の 40 行を追記） |
+| `attempts.csv` | `eval.attempts` の全行（659 行。フェーズ C の 80 行を 2026-12-15 に、フェーズ D の 132 行を 2026-12-20 に追記）。同じ `attempt_key` を採点し直した行（R2 の流し直し）も含む。集計では `scored_at` が最新の行を使う |
+| `accuracy.csv` | `eval.accuracy`（構成 × 問い × 回答者 × 段階の正答率。混入を除く。234 行。フェーズ C の 40 行、フェーズ D の 32 行を追記。フェーズ D の gemini の行は試行 1〜6（列を足す前と後）をまとめた値なので、前後を分けるときは attempts.csv の trial で分ける） |
 
 - 配列の列（`contamination_refs`）は `|` でつないだ
 - Gemini の生の応答（`out/`）は git に入れていない

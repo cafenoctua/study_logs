@@ -12,6 +12,7 @@ select
     user_pseudo_id,
     session_key,
     item_id as product_id,
+    item_variant,
     event_at as viewed_at,
     event_date as view_date
 from {{ ref('stg_ga4_event_items') }}

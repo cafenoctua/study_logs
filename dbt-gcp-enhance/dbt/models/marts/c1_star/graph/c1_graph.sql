@@ -65,6 +65,7 @@ NODE TABLES (
       session_key OPTIONS(description="閲覧した GA4 のセッション（fct_sessions）。GA4 に ga_session_id がないイベントは NULL"),
       product_id OPTIONS(description="閲覧した商品の ID（GA4 の item_id。dim_product の product_id と同じ値）。無効値は NULL"),
       user_pseudo_id OPTIONS(description="閲覧した端末の ID（GA4 の user_pseudo_id。OMS の注文の user_pseudo_id と同じ値）"),
+      item_variant OPTIONS(description="商品のバリエーション（GA4 の item_variant。サイズなど）"),
       view_date OPTIONS(description="閲覧した日付（GA4 の event_date。America/Los_Angeles）。dim_date の date_day"),
       MEASURE(COUNT(event_item_key)) AS item_view_count OPTIONS(description="行の数（event_item_key の数）"),
       MEASURE(COUNT(DISTINCT user_pseudo_id)) AS item_view_device_count OPTIONS(description="user_pseudo_id の重複なしの数")
@@ -132,6 +133,8 @@ NODE TABLES (
       country OPTIONS(description="国"),
       traffic_source OPTIONS(description="流入元"),
       traffic_medium OPTIONS(description="流入メディア"),
+      traffic_campaign OPTIONS(description="流入キャンペーン（GA4 の traffic_source.name）"),
+      landing_page OPTIONS(description="ランディングページ（最初の page_view の page_location。? 以降を除く）"),
       page_view_count,
       MEASURE(SUM(page_view_count)) AS page_view_total OPTIONS(description="page_view_count の合計"),
       MEASURE(SUM(CASE WHEN has_purchase THEN 1 ELSE 0 END)) AS purchase_session_count OPTIONS(description="has_purchase = true のセッションの数"),

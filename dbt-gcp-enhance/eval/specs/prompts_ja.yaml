@@ -161,3 +161,42 @@ questions:
       2020年11月〜2021年1月に2回以上注文した会員について、1回目の注文のあとから2回目の注文までに始まったセッションの数を、
       その人のすべてのデバイスで数えてください。会員ランク別に、人数と1人あたりの平均（小数4桁）を出してください。
     output_columns: [member_rank, persons, sessions, avg_sessions_between]
+
+  # --- フェーズ D（Mart にない指標・切り口のアドホック分析）---
+  D1:
+    pattern: アドホック（ソースにしかない切り口）
+    text: |-
+      端末を獲得した流入キャンペーン（GA4 の traffic_source.name。その端末の期間中で最初のイベントの値）別に、
+      端末数、有効な注文がある端末数、その売上（明細金額の合計）を出してください。キャンセルされた注文は除く。
+      データの期間は 2020-11-01〜2021-01-31。
+    text_user: |-
+      2020年11月〜2021年1月に来たデバイスを、最初に流入したキャンペーン（GA4 の traffic_source.name）別に分けて、
+      デバイス数・買ったデバイス数・売上を出してください。
+    output_columns: [campaign, devices, buyer_devices, sales_amount]
+  D2:
+    pattern: アドホック（ソースにしかない切り口）
+    text: |-
+      GA4 の view_item の商品行を、商品のバリエーション（items.item_variant）別に数え、閲覧した端末数も出してください。
+      item_variant が NULL・空文字・'(not set)' の行は除く。データの期間は 2020-11-01〜2021-01-31。
+    text_user: |-
+      2020年11月〜2021年1月の商品閲覧（view_item の商品）を、商品のバリエーション（サイズなど。GA4 の item_variant）別に数え、
+      見たデバイス数も出してください。バリエーションが空や '(not set)' のものは除いてください。
+    output_columns: [item_variant, item_views, devices]
+  D3:
+    pattern: アドホック（Mart にない切り口）
+    text: |-
+      セッション（user_pseudo_id × ga_session_id）ごとのランディングページ（最初の page_view の page_location から ? 以降を除いたもの）別に、
+      セッション数と1セッションあたりの page_view 数（小数4桁）を出し、セッション数の多い順にトップ10（同数なら page の順）。
+      page_view がないセッションは除く。データの期間は 2020-11-01〜2021-01-31。
+    text_user: |-
+      2020年11月〜2021年1月のセッションを、最初に見たページ（URL の ? 以降は除く）別に数えて、セッション数の多い順にトップ10を出してください
+      （同数ならページの順）。1セッションあたりのページビュー数（小数4桁）も出してください。
+    output_columns: [rank_no, landing_page, sessions, page_views_per_session]
+  D4:
+    pattern: アドホック（Mart にない指標）
+    text: |-
+      会員（人物）の有効な注文について、会員ランク別に、注文数・税額の合計・送料の合計・1注文あたりの送料（小数2桁）を出してください。
+      キャンセルされた注文は除く。データの期間は 2020-11-01〜2021-01-31。
+    text_user: |-
+      2020年11月〜2021年1月の会員の注文について、会員ランク別に、注文数・tax_amount の合計・shipping_fee の合計・1注文あたりの shipping_fee（小数2桁）を出してください。
+    output_columns: [member_rank, orders, tax_amount, shipping_fee, shipping_fee_per_order]

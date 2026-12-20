@@ -468,6 +468,8 @@ models:
         description: 流入元（ユーザーの最初の流入）
       - name: traffic_medium
         description: 流入メディア（ユーザーの最初の流入）
+      - name: traffic_campaign
+        description: 流入キャンペーン（GA4 の traffic_source.name。ユーザーの最初の流入）
       - name: item_count
         description: items の要素数
 
@@ -514,6 +516,8 @@ models:
         description: 商品名（GA4 の値。無効値は NULL）
       - name: item_category
         description: カテゴリ（GA4 の値。無効値は NULL）
+      - name: item_variant
+        description: 商品のバリエーション（GA4 の item_variant。無効値は NULL）
       - name: price_usd
         description: GA4 の単価（USD）
       - name: quantity
