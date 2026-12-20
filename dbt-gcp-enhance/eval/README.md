@@ -59,6 +59,13 @@ uv run dbt-gcp-eval accuracy --project <PROJECT_ID>
 | T2 | `product_id` | `quantity_before`, `quantity_after` | 価格・改定日・日数・1日あたり | 価格 0.01、1日あたり 0.001 | 順不同 |
 | R1 | （1行） | `avg_sessions_to_first_purchase` | `persons`, `sessions` | 0.001 | — |
 | R2 | （順位） | `anchor_product_id`, `product_id` | `persons`, `anchor_persons` | 0 | `rank_no` の順。同じ `persons` どうしは順不同 |
+| X1 | `category` | `persons`, `lines`, `sales_amount` | — | 金額 0.01 | 順不同 |
+| X2 | `member_rank` | `persons`, `orders`, `gross_sales`, `refund_amount`, `refund_rate`, `sessions`, `sessions_per_person` | — | 金額 0.01、比率 0.0001 | 順不同 |
+| X3 | （順位） | `product_a`, `product_b`, `orders`, `return_order_rate` | `rank_no` | 比率 0.0001 | `rank_no` の順。同じ `orders` どうしは順不同 |
+| X4 | `hop` | `products`, `sales_amount` | `seed_product_id` | 金額 0.01 | 順不同 |
+| X5 | `member_rank` | `persons`, `avg_sessions_between` | `sessions` | 0.0001 | 順不同 |
+
+- X1〜X5 はフェーズ C（関係を何段もたどる問い・複数の指標を同時に出す問い）。正解は `scripts/data/60_truth_phase_c.sql`。C3 は C4 と同じ Mart なので解かない。Gemini は `kc_import` の段階だけ流す
 
 - 列名は大文字小文字を区別しない。答えの余分な列は無視する。必要な列がなければ不正解
 - NULL は NULL とだけ一致する。日付は ISO 形式にして比べる。キーの数値は値で比べる（`1` と `1.0` は同じ）
