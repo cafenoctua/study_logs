@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 
 # X1〜X5 はフェーズ C（複雑な問い。scripts/data/60_truth_phase_c.sql）
-QUESTION_IDS = ("K1", "K2", "G1", "G2", "T1", "T2", "R1", "R2", "X1", "X2", "X3", "X4", "X5", "D1", "D2", "D3", "D4", "F1", "F2", "F3", "F4", "F5", "F6", "H1", "H2", "H3", "H4", "H5", "H6", "P1", "P2", "P3")
+QUESTION_IDS = ("K1", "K2", "G1", "G2", "T1", "T2", "R1", "R2", "X1", "X2", "X3", "X4", "X5", "D1", "D2", "D3", "D4", "F1", "F2", "F3", "F4", "F5", "F6", "H1", "H2", "H3", "H4", "H5", "H6", "P1", "P2", "P3", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10", "N11", "N12")
 CONFIG_IDS = ("C0", "C1", "C2", "C3", "C4")
 
 DEFAULT_SPEC_PATH = Path(__file__).resolve().parents[2] / "specs" / "questions.yaml"

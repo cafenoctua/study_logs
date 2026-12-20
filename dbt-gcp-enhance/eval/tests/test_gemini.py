@@ -175,7 +175,7 @@ def test_prompts_cover_all_questions_and_spec_columns():
 
 
 # フェーズ E1・E2・E6（F*・H*・P*）は fan-out・たどり方・時点だけを見るため、定義を問いの文に書く（specs/prompts_ja.yaml）
-DEFINITION_FREE_IDS = [q for q in QUESTION_IDS if q[0] not in "FHP"]
+DEFINITION_FREE_IDS = [q for q in QUESTION_IDS if q[0] not in "FHPN"]
 
 
 @pytest.mark.parametrize("qid", DEFINITION_FREE_IDS)

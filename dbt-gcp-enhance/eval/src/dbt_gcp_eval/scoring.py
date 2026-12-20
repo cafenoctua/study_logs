@@ -60,7 +60,7 @@ def validate(a: Attempt) -> None:
     if a.trial < 1:
         raise ValueError(f"試行の番号は1以上: {a.trial}")
     # フェーズ E（phase_e.py）はバリアントの ID（e1_… など）を段階に書く
-    if a.answerer == "gemini" and a.context_stage not in GEMINI_STAGES and not re.match(r"^e\d_[a-z0-9_]+$", a.context_stage):
+    if a.answerer == "gemini" and a.context_stage not in GEMINI_STAGES and not re.match(r"^e\d[a-z]?_[a-z0-9_]+$", a.context_stage):
         raise ValueError(f"gemini の段階は {' か '.join(GEMINI_STAGES)}: {a.context_stage}")
     if a.answerer != "gemini" and a.context_stage != "n/a":
         raise ValueError(f"{a.answerer} の段階は n/a: {a.context_stage}")

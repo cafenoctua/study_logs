@@ -324,3 +324,85 @@ questions:
     ordered: false
     columns:
       price_change: {tolerance: {abs: 0.01}}
+
+  # --- フェーズ E2 改（紹介の連鎖。scripts/data/88_truth_phase_e2r.sql）---
+  N1:
+    truth_table: truth_n1
+    keys: [rank_no]
+    values: [root_person_key, members]
+    optional: []
+    ordered: false
+  N2:
+    truth_table: truth_n2
+    keys: []
+    values: [max_depth]
+    optional: []
+    ordered: false
+  N3:
+    truth_table: truth_n3
+    keys: [depth]
+    values: [members, sales_amount]
+    optional: []
+    ordered: false
+    columns:
+      sales_amount: {tolerance: {abs: 0.01}}
+  N4:
+    truth_table: truth_n4
+    keys: [rank_no]
+    values: [root_person_key, sales_amount]
+    optional: []
+    ordered: false
+    columns:
+      sales_amount: {tolerance: {abs: 0.01}}
+  N5:
+    truth_table: truth_n5
+    keys: []
+    values: [referrers, sales_amount]
+    optional: []
+    ordered: false
+    columns:
+      sales_amount: {tolerance: {abs: 0.01}}
+  N6:
+    truth_table: truth_n6
+    keys: [member_rank]
+    values: [members]
+    optional: []
+    ordered: false
+  N7:
+    truth_table: truth_n7
+    keys: []
+    values: [members]
+    optional: []
+    ordered: false
+  N8:
+    truth_table: truth_n8
+    keys: [depth]
+    values: [persons, avg_orders]
+    optional: []
+    ordered: false
+    columns:
+      avg_orders: {tolerance: {abs: 0.0001}}
+  N9:
+    truth_table: truth_n9
+    keys: []
+    values: [shortest_hops]
+    optional: []
+    ordered: false
+  N10:
+    truth_table: truth_n10
+    keys: []
+    values: [members]
+    optional: []
+    ordered: false
+  N11:
+    truth_table: truth_n11
+    keys: [hops]
+    values: [members]
+    optional: []
+    ordered: false
+  N12:
+    truth_table: truth_n12
+    keys: []
+    values: [members]
+    optional: []
+    ordered: false
