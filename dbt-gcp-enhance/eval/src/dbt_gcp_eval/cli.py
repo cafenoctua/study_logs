@@ -150,7 +150,43 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true",
         help="エージェントの定義と chat のリクエストを組んで保存するだけ。API も BigQuery も Knowledge Catalog も呼ばない",
     )
+    p_pe = sub.add_parser("phase-e", help="フェーズ E（機能別。specs/phase_e.yaml）のバリアントで Gemini に解かせて採点する")
+    _add_common(p_pe)
+    p_pe.add_argument("--experiment", required=True, help="specs/phase_e.yaml の experiments のキー（E1 など）")
+    p_pe.add_argument("--variant", nargs="*", default=None, help="絞るバリアント")
+    p_pe.add_argument("--question", nargs="*", type=str.upper, choices=QUESTION_IDS, default=None)
+    p_pe.add_argument("--trials", type=int, default=None)
+    p_pe.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
+
+    p_gl = sub.add_parser("phase-e-glossary", help="Knowledge Catalog の業務用語集を specs/glossary_terms.yaml に書き出す（フェーズ E の定義の文）")
+    _add_common(p_gl)
     return parser
+
+
+def _phase_e(args, warehouse_factory: WarehouseFactory) -> int:
+    from .phase_e import load_phase_e, run
+    from .scoring import summarize
+
+    pe = load_phase_e()
+    rows = run(pe, warehouse_factory(args), args.project, args.experiment, args.variant, args.question, args.trials,
+               credentials=_credentials(args), out_dir=args.out_dir)
+    print(_summary_line(summarize(rows)))
+    return 0
+
+
+def _phase_e_glossary(args) -> int:
+    import yaml
+
+    from .gemini import DEFAULT_PROMPTS_PATH, load_harness
+    from .phase_e import DEFAULT_GLOSSARY_PATH
+
+    harness = load_harness(args.harness, DEFAULT_PROMPTS_PATH)
+    terms = kc_checker_factory(args, harness).glossary_terms()
+    DEFAULT_GLOSSARY_PATH.write_text(
+        "# Knowledge Catalog の業務用語集（dbt-gcp-business）を書き出したもの。フェーズ E の定義の文（どの置き場でも同じ文）\n"
+        + yaml.safe_dump({"terms": terms}, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    print(f"{len(terms)} 件を {DEFAULT_GLOSSARY_PATH} に書きました")
+    return 0
 
 
 def human_answer_files(answers_dir: Path, configs=None, questions=None) -> list[tuple[str, str, Path]]:
@@ -201,6 +237,10 @@ def main(
         return _gemini_run(args, warehouse_factory, chat_client_factory, agent_client_factory, kc_factory)
     if args.command == "accuracy":
         return _accuracy(args, warehouse_factory)
+    if args.command == "phase-e":
+        return _phase_e(args, warehouse_factory)
+    if args.command == "phase-e-glossary":
+        return _phase_e_glossary(args)
     scorer = _scorer(args, warehouse_factory)
 
     if args.command == "init":

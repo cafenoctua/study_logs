@@ -174,7 +174,11 @@ def test_prompts_cover_all_questions_and_spec_columns():
         assert cols <= set(spec.keys) | set(spec.values) | set(spec.optional) | {spec.rank_column}, qid
 
 
-@pytest.mark.parametrize("qid", QUESTION_IDS)
+# フェーズ E1・E2・E6（F*・H*・P*）は fan-out・たどり方・時点だけを見るため、定義を問いの文に書く（specs/prompts_ja.yaml）
+DEFINITION_FREE_IDS = [q for q in QUESTION_IDS if q[0] not in "FHP"]
+
+
+@pytest.mark.parametrize("qid", DEFINITION_FREE_IDS)
 def test_text_user_has_no_business_rules(qid):
     p = load_prompts()[qid]
     assert p.text_user.strip() and p.text_user != p.text
@@ -303,7 +307,7 @@ def test_build_request_uses_data_agent_and_text_user(tmp_path):
     assert text == "2021年1月の売上を、購入した時点の商品カテゴリ別に出してください。\n\n結果の列: category, sales_amount"
 
 
-@pytest.mark.parametrize("qid", QUESTION_IDS)
+@pytest.mark.parametrize("qid", DEFINITION_FREE_IDS)
 def test_rendered_prompt_has_no_business_rules(tmp_path, qid):
     h = load_harness(write_harness(tmp_path))
     text = build_request(h, "C1", qid, "test-proj").messages[0].user_message.text

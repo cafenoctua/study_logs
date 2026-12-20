@@ -1,0 +1,397 @@
+# フェーズ E（機能別に効果を測る。cafenoctua/notes#155）のバリアントと実験
+# uv run dbt-gcp-eval phase-e --experiment E1  で、実験のバリアント × 問い × 試行を流す（eval.attempts にある試行は飛ばす）
+# バリアントは1つの要因だけを変える。eval.attempts の context_stage にバリアントの ID を書く
+
+location: global
+agent_id_prefix: dbt-gcp-e
+model: LATEST_GA_MODEL
+max_billed_bytes: 10737418240
+timeout_s: 300
+trials: 5
+
+# 全バリアント共通（フェーズ A〜D の harness.yaml と同じ文）
+system_instruction: |-
+  あなたは EC サイトのデータを分析する BigQuery のアナリストです。
+  渡されたテーブルとプロパティグラフだけを使い、GoogleSQL のクエリ1本で答えてください。
+  結果の列名は、問いで指定された列名にしてください。
+
+prompt_template: |-
+  {text_user}
+
+  結果の列: {columns}
+
+variants:
+  # --- E1 Measures（notes#157）: 同じスター（c1_star）で、渡すものだけを変える。定義は問いの文に書く ---
+  e1_tables:
+    config: C1
+    note: テーブルだけ（Graph・Measures なし）
+    tables:
+      - c1_star.fct_orders
+      - c1_star.fct_order_lines
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.fct_item_views
+      - c1_star.fct_category_device_activity
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.dim_date
+      - c1_star.dim_member
+  e1_graph:
+    config: C1
+    note: Measures 付き Graph（c1_graph）だけ
+    property_graphs: [c1_star.c1_graph]
+    measures: true
+  e1_both:
+    config: C1
+    note: テーブルと Measures 付き Graph の両方
+    tables:
+      - c1_star.fct_orders
+      - c1_star.fct_order_lines
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.fct_item_views
+      - c1_star.fct_category_device_activity
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.dim_date
+      - c1_star.dim_member
+    property_graphs: [c1_star.c1_graph]
+    measures: true
+
+  # --- E5 モデリング（notes#161）: staging（罠を残したまま。scripts/data/81_phase_e5_staging.sql）と Mart（c1_star）---
+  # 定義なし（列の description だけ）と、用語集を取り込んだもの。問いはフェーズ A・B の8問
+  e5_staging:
+    config: C1
+    note: staging（11テーブル）。定義なし
+    tables:
+      - c1_star.stg_ga4_events
+      - c1_star.stg_ga4_event_items
+      - c1_star.stg_ga4_sessions
+      - c1_star.e5_stg_oms_orders
+      - c1_star.e5_stg_oms_order_lines
+      - c1_star.e5_stg_oms_returns
+      - c1_star.e5_stg_pim_products
+      - c1_star.e5_stg_pim_product_history
+      - c1_star.e5_stg_pim_product_versions
+      - c1_star.e5_stg_crm_members
+      - c1_star.e5_stg_crm_member_devices
+  e5_staging_glossary:
+    config: C1
+    note: staging（11テーブル）。用語集を取り込み
+    definitions: glossary
+    tables:
+      - c1_star.stg_ga4_events
+      - c1_star.stg_ga4_event_items
+      - c1_star.stg_ga4_sessions
+      - c1_star.e5_stg_oms_orders
+      - c1_star.e5_stg_oms_order_lines
+      - c1_star.e5_stg_oms_returns
+      - c1_star.e5_stg_pim_products
+      - c1_star.e5_stg_pim_product_history
+      - c1_star.e5_stg_pim_product_versions
+      - c1_star.e5_stg_crm_members
+      - c1_star.e5_stg_crm_member_devices
+  e5_mart:
+    config: C1
+    note: Mart（c1_star の10テーブル）。定義なし（E3 の「列の description だけ」も兼ねる）
+    tables:
+      - c1_star.fct_orders
+      - c1_star.fct_order_lines
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.fct_item_views
+      - c1_star.fct_category_device_activity
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.dim_date
+      - c1_star.dim_member
+  e5_mart_glossary:
+    config: C1
+    note: Mart。用語集を取り込み（E3 の「用語集」も兼ねる）
+    definitions: glossary
+    tables:
+      - c1_star.fct_orders
+      - c1_star.fct_order_lines
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.fct_item_views
+      - c1_star.fct_category_device_activity
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.dim_date
+      - c1_star.dim_member
+
+  # --- E3 定義の置き場（notes#160）: Mart で、同じ定義の文を system instruction に置く ---
+  e3_instruction:
+    config: C1
+    note: Mart。用語集と同じ文を system instruction に置く
+    definitions: instruction
+    tables:
+      - c1_star.fct_orders
+      - c1_star.fct_order_lines
+      - c1_star.fct_returns
+      - c1_star.fct_sessions
+      - c1_star.fct_item_views
+      - c1_star.fct_category_device_activity
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.dim_date
+      - c1_star.dim_member
+
+  # --- E2 Graph（notes#158）: 3〜5段のたどり。同じスターで、テーブルだけ / Graph だけ / 両方。定義は問いの文に書く ---
+  # バリアントは E1 と同じ（e1_tables / e1_graph / e1_both）を使う
+
+  # --- E4 Knowledge Catalog の探索（notes#159）: 公開層10 + 囮90（scripts/data/83_phase_e4_decoys.sql）を渡す。用語集を取り込み ---
+  # 公開層10だけの比較対象は e5_mart_glossary。e4_crowded を流したあと、囮に「使わない」の説明を付けてから e4_crowded_desc を流す
+  e4_crowded:
+    config: C1
+    note: 100テーブル（囮90に説明なし）。用語集を取り込み
+    definitions: glossary
+    tables:
+      - c1_star.dim_date
+      - c1_star.dim_date_backup
+      - c1_star.dim_date_copy
+      - c1_star.dim_date_dev
+      - c1_star.dim_date_legacy
+      - c1_star.dim_date_old
+      - c1_star.dim_date_snapshot_20201215
+      - c1_star.dim_date_test
+      - c1_star.dim_date_tmp
+      - c1_star.dim_date_v1
+      - c1_star.dim_member
+      - c1_star.dim_member_backup
+      - c1_star.dim_member_copy
+      - c1_star.dim_member_dev
+      - c1_star.dim_member_legacy
+      - c1_star.dim_member_old
+      - c1_star.dim_member_snapshot_20201215
+      - c1_star.dim_member_test
+      - c1_star.dim_member_tmp
+      - c1_star.dim_member_v1
+      - c1_star.dim_product
+      - c1_star.dim_product_backup
+      - c1_star.dim_product_copy
+      - c1_star.dim_product_dev
+      - c1_star.dim_product_legacy
+      - c1_star.dim_product_old
+      - c1_star.dim_product_snapshot_20201215
+      - c1_star.dim_product_test
+      - c1_star.dim_product_tmp
+      - c1_star.dim_product_v1
+      - c1_star.dim_product_version
+      - c1_star.dim_product_version_backup
+      - c1_star.dim_product_version_copy
+      - c1_star.dim_product_version_dev
+      - c1_star.dim_product_version_legacy
+      - c1_star.dim_product_version_old
+      - c1_star.dim_product_version_snapshot_20201215
+      - c1_star.dim_product_version_test
+      - c1_star.dim_product_version_tmp
+      - c1_star.dim_product_version_v1
+      - c1_star.fct_category_device_activity
+      - c1_star.fct_category_device_activity_backup
+      - c1_star.fct_category_device_activity_copy
+      - c1_star.fct_category_device_activity_dev
+      - c1_star.fct_category_device_activity_legacy
+      - c1_star.fct_category_device_activity_old
+      - c1_star.fct_category_device_activity_snapshot_20201215
+      - c1_star.fct_category_device_activity_test
+      - c1_star.fct_category_device_activity_tmp
+      - c1_star.fct_category_device_activity_v1
+      - c1_star.fct_item_views
+      - c1_star.fct_item_views_backup
+      - c1_star.fct_item_views_copy
+      - c1_star.fct_item_views_dev
+      - c1_star.fct_item_views_legacy
+      - c1_star.fct_item_views_old
+      - c1_star.fct_item_views_snapshot_20201215
+      - c1_star.fct_item_views_test
+      - c1_star.fct_item_views_tmp
+      - c1_star.fct_item_views_v1
+      - c1_star.fct_order_lines
+      - c1_star.fct_order_lines_backup
+      - c1_star.fct_order_lines_copy
+      - c1_star.fct_order_lines_dev
+      - c1_star.fct_order_lines_legacy
+      - c1_star.fct_order_lines_old
+      - c1_star.fct_order_lines_snapshot_20201215
+      - c1_star.fct_order_lines_test
+      - c1_star.fct_order_lines_tmp
+      - c1_star.fct_order_lines_v1
+      - c1_star.fct_orders
+      - c1_star.fct_orders_backup
+      - c1_star.fct_orders_copy
+      - c1_star.fct_orders_dev
+      - c1_star.fct_orders_legacy
+      - c1_star.fct_orders_old
+      - c1_star.fct_orders_snapshot_20201215
+      - c1_star.fct_orders_test
+      - c1_star.fct_orders_tmp
+      - c1_star.fct_orders_v1
+      - c1_star.fct_returns
+      - c1_star.fct_returns_backup
+      - c1_star.fct_returns_copy
+      - c1_star.fct_returns_dev
+      - c1_star.fct_returns_legacy
+      - c1_star.fct_returns_old
+      - c1_star.fct_returns_snapshot_20201215
+      - c1_star.fct_returns_test
+      - c1_star.fct_returns_tmp
+      - c1_star.fct_returns_v1
+      - c1_star.fct_sessions
+      - c1_star.fct_sessions_backup
+      - c1_star.fct_sessions_copy
+      - c1_star.fct_sessions_dev
+      - c1_star.fct_sessions_legacy
+      - c1_star.fct_sessions_old
+      - c1_star.fct_sessions_snapshot_20201215
+      - c1_star.fct_sessions_test
+      - c1_star.fct_sessions_tmp
+      - c1_star.fct_sessions_v1
+  e4_crowded_desc:
+    config: C1
+    note: 100テーブル（囮90に「検証用の写し。使わない」の説明あり）。用語集を取り込み
+    definitions: glossary
+    tables:
+      - c1_star.dim_date
+      - c1_star.dim_date_backup
+      - c1_star.dim_date_copy
+      - c1_star.dim_date_dev
+      - c1_star.dim_date_legacy
+      - c1_star.dim_date_old
+      - c1_star.dim_date_snapshot_20201215
+      - c1_star.dim_date_test
+      - c1_star.dim_date_tmp
+      - c1_star.dim_date_v1
+      - c1_star.dim_member
+      - c1_star.dim_member_backup
+      - c1_star.dim_member_copy
+      - c1_star.dim_member_dev
+      - c1_star.dim_member_legacy
+      - c1_star.dim_member_old
+      - c1_star.dim_member_snapshot_20201215
+      - c1_star.dim_member_test
+      - c1_star.dim_member_tmp
+      - c1_star.dim_member_v1
+      - c1_star.dim_product
+      - c1_star.dim_product_backup
+      - c1_star.dim_product_copy
+      - c1_star.dim_product_dev
+      - c1_star.dim_product_legacy
+      - c1_star.dim_product_old
+      - c1_star.dim_product_snapshot_20201215
+      - c1_star.dim_product_test
+      - c1_star.dim_product_tmp
+      - c1_star.dim_product_v1
+      - c1_star.dim_product_version
+      - c1_star.dim_product_version_backup
+      - c1_star.dim_product_version_copy
+      - c1_star.dim_product_version_dev
+      - c1_star.dim_product_version_legacy
+      - c1_star.dim_product_version_old
+      - c1_star.dim_product_version_snapshot_20201215
+      - c1_star.dim_product_version_test
+      - c1_star.dim_product_version_tmp
+      - c1_star.dim_product_version_v1
+      - c1_star.fct_category_device_activity
+      - c1_star.fct_category_device_activity_backup
+      - c1_star.fct_category_device_activity_copy
+      - c1_star.fct_category_device_activity_dev
+      - c1_star.fct_category_device_activity_legacy
+      - c1_star.fct_category_device_activity_old
+      - c1_star.fct_category_device_activity_snapshot_20201215
+      - c1_star.fct_category_device_activity_test
+      - c1_star.fct_category_device_activity_tmp
+      - c1_star.fct_category_device_activity_v1
+      - c1_star.fct_item_views
+      - c1_star.fct_item_views_backup
+      - c1_star.fct_item_views_copy
+      - c1_star.fct_item_views_dev
+      - c1_star.fct_item_views_legacy
+      - c1_star.fct_item_views_old
+      - c1_star.fct_item_views_snapshot_20201215
+      - c1_star.fct_item_views_test
+      - c1_star.fct_item_views_tmp
+      - c1_star.fct_item_views_v1
+      - c1_star.fct_order_lines
+      - c1_star.fct_order_lines_backup
+      - c1_star.fct_order_lines_copy
+      - c1_star.fct_order_lines_dev
+      - c1_star.fct_order_lines_legacy
+      - c1_star.fct_order_lines_old
+      - c1_star.fct_order_lines_snapshot_20201215
+      - c1_star.fct_order_lines_test
+      - c1_star.fct_order_lines_tmp
+      - c1_star.fct_order_lines_v1
+      - c1_star.fct_orders
+      - c1_star.fct_orders_backup
+      - c1_star.fct_orders_copy
+      - c1_star.fct_orders_dev
+      - c1_star.fct_orders_legacy
+      - c1_star.fct_orders_old
+      - c1_star.fct_orders_snapshot_20201215
+      - c1_star.fct_orders_test
+      - c1_star.fct_orders_tmp
+      - c1_star.fct_orders_v1
+      - c1_star.fct_returns
+      - c1_star.fct_returns_backup
+      - c1_star.fct_returns_copy
+      - c1_star.fct_returns_dev
+      - c1_star.fct_returns_legacy
+      - c1_star.fct_returns_old
+      - c1_star.fct_returns_snapshot_20201215
+      - c1_star.fct_returns_test
+      - c1_star.fct_returns_tmp
+      - c1_star.fct_returns_v1
+      - c1_star.fct_sessions
+      - c1_star.fct_sessions_backup
+      - c1_star.fct_sessions_copy
+      - c1_star.fct_sessions_dev
+      - c1_star.fct_sessions_legacy
+      - c1_star.fct_sessions_old
+      - c1_star.fct_sessions_snapshot_20201215
+      - c1_star.fct_sessions_test
+      - c1_star.fct_sessions_tmp
+      - c1_star.fct_sessions_v1
+
+  # --- E6 Data Vault（notes#162）: 時点を指定した問い。スター（版の dim と SCD2）と Vault（Satellite の履歴 view と Graph）---
+  # スターの dim_product_version / dim_product_scd2 は訂正前の行を残さない。Vault の Satellite は届いた行を全部残す
+  e6_star:
+    config: C1
+    note: スターの商品の dim（現在・版・SCD2）
+    tables:
+      - c1_star.dim_product
+      - c1_star.dim_product_version
+      - c1_star.dim_product_scd2
+  e6_vault:
+    config: C2
+    note: C2 の公開層（Satellite の履歴 view と Graph）
+    tables:
+      - c2_graph.c2_sat_product_history
+      - c2_graph.c2_sat_product_state_history
+      - c2_graph.c2_sat_order_history
+      - c2_graph.c2_sat_order_line_history
+    property_graphs:
+      - c2_graph.c2_graph
+      - c2_graph.c2_graph_orders
+    measures: true
+
+experiments:
+  E1:
+    variants: [e1_tables, e1_graph, e1_both]
+    questions: [F1, F2, F3, F4, F5, F6]
+  E5:
+    variants: [e5_staging, e5_staging_glossary, e5_mart, e5_mart_glossary]
+    questions: [K1, K2, G1, G2, T1, T2, R1, R2]
+  E3:
+    variants: [e5_mart, e3_instruction, e5_mart_glossary]
+    questions: [K1, K2, G1, G2, T1, T2, R1, R2]
+  E2:
+    variants: [e1_tables, e1_graph, e1_both]
+    questions: [H1, H2, H3, H4, H5, H6]
+  E4:
+    variants: [e4_crowded, e4_crowded_desc]
+    questions: [K1, K2, G1, G2, T1, T2, R1, R2]
+  E6:
+    variants: [e6_star, e6_vault]
+    questions: [P1, P2, P3]
